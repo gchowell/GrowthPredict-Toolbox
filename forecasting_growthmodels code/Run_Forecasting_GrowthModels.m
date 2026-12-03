@@ -1,12 +1,27 @@
-function   [AICcs,forecast_model1]=Run_Forecasting_GrowthModels(tstart1_pass,tend1_pass,windowsize1_pass,forecastingperiod_pass,options_pass,fitopts_pass)
+function   [AICcs,forecast_model1,scoresByHorizon,summaryByHorizon]=Run_Forecasting_GrowthModels(tstart1_pass,tend1_pass,windowsize1_pass,forecastingperiod_pass,options_pass,fitopts_pass)
 
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
 % <============================================================================>
 
 % Fitting and forecasting model to epidemic data with quantified uncertainty
+%
+% Third and fourth outputs (optional): the forecast scores of the model and of
+% the flat baseline (baselineForecast.m) at every horizon, one row per window,
+% model and horizon (scoresByHorizon, written to
+% performance-forecasting-byHorizon-*.csv; see forecastScoresByHorizon.m), and
+% their averages over the windows (summaryByHorizon, written to
+% performance-forecasting-summary-*.csv; see forecastSummaryByHorizon.m). The
+% averaging window of the baseline is 1, the last observation; for daily data
+% with a weekly reporting cycle pass struct('baselineWindow',7) as the last input.
 
 close all
+
+% Outputs, assigned here so that every return path has them.
+AICcs=[];
+forecast_model1=[];
+scoresByHorizon=zeros(0,12);
+summaryByHorizon=zeros(0,15);
 
 % <============================================================================>
 % <=================== Declare global variables ===============================>
@@ -79,6 +94,20 @@ if exist('fitopts_pass','var')==1 && ~isempty(fitopts_pass)
     for kopt=1:numel(fitoptsNames)
         fitopts.(fitoptsNames{kopt})=fitopts_pass.(fitoptsNames{kopt});
     end
+end
+
+% Averaging window of the flat baseline the forecasts are compared with (baselineForecast.m):
+% 1 = the last observation. It travels with the optional settings but is not an optimizer
+% setting, so it is taken out of fitopts.
+baselineWindow=1;
+if isfield(fitopts,'baselineWindow')
+    if ~isempty(fitopts.baselineWindow)
+        baselineWindow=fitopts.baselineWindow;
+    end
+    fitopts=rmfield(fitopts,'baselineWindow');
+end
+if ~(isnumeric(baselineWindow) && isscalar(baselineWindow) && isfinite(baselineWindow) && baselineWindow>=1 && baselineWindow==fix(baselineWindow))
+    error('GrowthPredict:baselineWindow','fitopts_pass.baselineWindow must be a positive integer.');
 end
 
 M=M_INP; % number of bootstrap realizations to characterize parameter uncertainty
@@ -475,6 +504,12 @@ for i=tstart1:1:tend1  %rolling window analysis
 
             WISFSS=[WISFSS;[WISFS_model1(end,end)]];
 
+            % Scores of every horizon, next to those of the flat baseline (model 0), which
+            % is built from the observations of this window and scored on the same targets.
+            [scoresByHorizon_model1,baseline_model1,byHorizonColumns]=forecastScoresByHorizon(data1,datalatest,forecast_model1,forecast_model12,forecastingperiod,baselineWindow);
+
+            scoresByHorizon=[scoresByHorizon;[i+zeros(size(scoresByHorizon_model1,1),1) scoresByHorizon_model1]];
+
         end
 
     end
@@ -735,6 +770,9 @@ end % rolling window analysis
 
 data1 = [timevect1 datac];
 
+% Forecast scores averaged over the windows, by model and horizon (empty without scored forecasts)
+[summaryByHorizon,summaryByHorizonColumns]=forecastSummaryByHorizon(scoresByHorizon,forecastingperiod);
+
 
 %save model parameters from tstart1 to tend1
 save(strcat('./output/parameters-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'), 'param_rs', 'param_as', 'param_ps', 'param_Ks', 'param_I0s', 'param_alphas', 'param_ds', 'param_bootmedians', 'estimOutsideCIs', 'fracLBs', 'fracUBs', 'startAgreements', 'bestFitOnBounds','-mat')
@@ -877,6 +915,24 @@ if getperformance && forecastingperiod>0 && isempty(length(MAEFSS))==0
 
 end
 
+% <========================================================================================>
+% <====== Save csv files with the forecast scores of every horizon and the flat baseline ===>
+% <========================================================================================>
+% byHorizon: one row per window (time = window start), model (0 = flat baseline, 1 = growth
+% model) and horizon. summary: the averages over the windows, by model and horizon.
+
+if getperformance && forecastingperiod>0 && isempty(scoresByHorizon)==0
+
+    T = array2table(scoresByHorizon);
+    T.Properties.VariableNames(1:size(scoresByHorizon,2)) = [{'time'} byHorizonColumns];
+    writetable(T,strcat('./output/performance-forecasting-byHorizon-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+
+    T = array2table(summaryByHorizon);
+    T.Properties.VariableNames(1:size(summaryByHorizon,2)) = summaryByHorizonColumns;
+    writetable(T,strcat('./output/performance-forecasting-summary-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+
+end
+
 
 
 %%%%%%
@@ -955,3 +1011,35 @@ disp(separator);
 fprintf('\nRequested bootstrap datasets: %d\n', requestedBootstrap);
 fprintf('Accepted bootstrap datasets: %d\n', acceptedBootstrap);
 fprintf('Unresolved bootstrap datasets: %d\n\n', requestedBootstrap - acceptedBootstrap);
+
+% Forecast scores of the model next to the flat baseline, one line per horizon.
+if getperformance && isempty(summaryByHorizon)==0
+
+    summaryModel=summaryByHorizon(summaryByHorizon(:,1)==1,:);
+    summaryBase=summaryByHorizon(summaryByHorizon(:,1)==0,:);
+
+    if isempty(summaryModel)==0
+
+        nWindowsScored=max(summaryModel(:,3));
+
+        fprintf('Forecast scores by horizon, %d window(s). WIS relative to the flat baseline: below 1 = better.\n',nWindowsScored);
+        fprintf('  %7s %12s %12s %14s %14s %16s\n','horizon','WIS (model)','WIS (base)','relative WIS','relative WIS','coverage 95% PI');
+        fprintf('  %7s %12s %12s %14s %14s %16s\n','','at step h','at step h','at step h','steps 1 to h','at step h (%)');
+
+        for krow=1:size(summaryModel,1)
+            baseStep=summaryBase(summaryBase(:,2)==summaryModel(krow,2),11);
+            if isempty(baseStep)
+                baseStep=NaN;
+            end
+            fprintf('  %7d %12.2f %12.2f %14.2f %14.2f %16.1f\n',summaryModel(krow,2),summaryModel(krow,11),baseStep(1),summaryModel(krow,12),summaryModel(krow,7),summaryModel(krow,13));
+        end
+
+        if nWindowsScored<10
+            fprintf('  Only %d window(s): rolling windows overlap, so a difference between the model and the baseline is weak evidence at this number.\n',nWindowsScored);
+        end
+
+        fprintf('\n');
+
+    end
+
+end

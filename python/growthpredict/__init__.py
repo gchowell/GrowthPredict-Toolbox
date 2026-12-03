@@ -22,7 +22,16 @@ from .doubling import getDoublingTimeCurve
 from .errors import GrowthPredictError, GrowthPredictWarning
 from .fitting import FitResult, fit_model, initialParams
 from .make_readme_figures import make_readme_figures
-from .metrics import boundHitFractions, computeforecastperformance, computeQuantiles, computeWIS
+from .metrics import (
+    baselineForecast,
+    boundHitFractions,
+    computeforecastperformance,
+    computeQuantiles,
+    computeWIS,
+    forecastScoresByHorizon,
+    forecastSummaryByHorizon,
+    scoresAtStep,
+)
 from .models import (
     EXP,
     GGM,

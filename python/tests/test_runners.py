@@ -74,6 +74,8 @@ def test_quick_start_returns_and_files(quick):
         "AICcs-rollingwindow-%s-%s" % (QUICK, tail),
         "performance-calibration-%s-%s" % (QUICK, tail),
         "performance-forecasting-%s-%s" % (QUICK, tail),
+        "performance-forecasting-byHorizon-%s-%s" % (QUICK, tail),
+        "performance-forecasting-summary-%s-%s" % (QUICK, tail),
     ]
     assert sorted(os.listdir(out)) == sorted(expected)
 
@@ -282,8 +284,10 @@ def rolling(tmp_path_factory):
     out = str(tmp_path_factory.mktemp("rolling"))
     gp.rng(1)
     opts = gp.options_forecast().replace(B=20)
-    AICcs, _ = run_quiet(gp.Run_Forecasting_GrowthModels, 1, 3, 20, 4, opts, output_dir=out, plot=False)
-    return dict(out=out, opts=opts, AICcs=AICcs)
+    AICcs, _, scores, summary = run_quiet(
+        gp.Run_Forecasting_GrowthModels, 1, 3, 20, 4, opts, output_dir=out, plot=False, return_scores=True
+    )
+    return dict(out=out, opts=opts, AICcs=AICcs, scores=scores, summary=summary)
 
 
 def test_rolling_forecasts(rolling):
@@ -319,6 +323,101 @@ def test_rolling_forecasts(rolling):
     # the plotting function rewrites the rolling tables from the saved results
     _, params2 = table(out, "parameters-rollingwindow-%s-%s" % (QUICK, tail))
     np.testing.assert_allclose(params2, params, rtol=1e-12)
+
+
+def test_rolling_scores_by_horizon_and_baseline(rolling, mpox):
+    """performance-forecasting-byHorizon and -summary: layout, agreement with the existing
+    file, and every score recomputed step by step from the saved predictive draws."""
+    out = rolling["out"]
+    tail = "tstart-1-tend-3-calibrationperiod-20-horizon-4-Mpox-cases.csv"
+    levels = gp.metrics.ALPHAQUANTILES
+
+    names, byh = table(out, "performance-forecasting-byHorizon-%s-%s" % (QUICK, tail))
+    assert names == ["time"] + list(gp.metrics.BYHORIZON_COLUMNS)
+    assert byh.shape == (24, 12)  # 3 windows x (baseline, model) x 4 horizons
+    np.testing.assert_allclose(byh, rolling["scores"], rtol=1e-12, atol=1e-12)
+    col = {name: k for k, name in enumerate(names)}
+
+    # the existing file (scores over the whole horizon) is the horizon-4 row of the model
+    _, old = table(out, "performance-forecasting-%s-%s" % (QUICK, tail))
+    last = byh[(byh[:, col["model"]] == 1) & (byh[:, col["horizon"]] == 4)]
+    np.testing.assert_allclose(old[:, 2:6], last[:, [col["MAE"], col["MSE"], col["Coverage 95%PI"], col["WIS"]]], rtol=1e-12)
+
+    def wis(y, draws):  # sum of pinball losses over the 23 quantiles
+        q = np.maximum(np.quantile(draws, levels, method="hazen"), 0)
+        return np.sum(np.where(y < q, (1 - levels) * (q - y), levels * (y - q))) / 11.5
+
+    steps = np.arange(1, 5)
+    for i in (1, 2, 3):
+        mat = gpio.load_mat(os.path.join(
+            out, "Forecast-growthModel-Most_Recent_Timeseries_US-CDC.txt-%s-tstart-%d-tend-3-calibrationperiod-20-forecastingperiod-4.mat" % (QUICK, i)))  # fmt: skip
+        window = mpox[i - 1 : i + 19, 1]
+        observed = mpox[i + 19 : i + 23, 1]
+        curves1 = np.asarray(mat["forecast_model1"])[20:24]
+        curves2 = np.asarray(mat["forecast_model12"])[20:24]
+
+        model = byh[(byh[:, 0] == i) & (byh[:, 1] == 1)]
+        error = np.abs(observed - np.median(curves1, axis=1))
+        lower = np.maximum(np.quantile(curves2, 0.025, axis=1, method="hazen"), 0)
+        upper = np.maximum(np.quantile(curves2, 0.975, axis=1, method="hazen"), 0)
+        covered = 100.0 * ((observed >= lower) & (observed <= upper))
+        score = np.array([wis(observed[k], curves2[k]) for k in range(4)])
+        np.testing.assert_allclose(model[:, col["absolute error at this step"]], error, rtol=1e-9)
+        assert model[:, col["Coverage 95%PI at this step"]].tolist() == covered.tolist()
+        np.testing.assert_allclose(model[:, col["WIS at this step"]], score, rtol=1e-9)
+        np.testing.assert_allclose(model[:, col["MAE"]], np.cumsum(error) / steps, rtol=1e-9)
+        np.testing.assert_allclose(model[:, col["WIS"]], np.cumsum(score) / steps, rtol=1e-9)
+
+        # the baseline does not depend on the fit: the last observation of the window
+        base = byh[(byh[:, 0] == i) & (byh[:, 1] == 0)]
+        np.testing.assert_allclose(base[:, col["absolute error at this step"]], np.abs(observed - window[-1]), rtol=1e-12)
+        B = gp.baselineForecast(window, 4)
+        scoreB = np.array([wis(observed[k], B.samples[k]) for k in range(4)])
+        np.testing.assert_allclose(base[:, col["WIS at this step"]], scoreB, rtol=1e-9)
+        np.testing.assert_allclose(model[:, col["WIS of the baseline"]], np.cumsum(scoreB) / steps, rtol=1e-9)
+        np.testing.assert_allclose(
+            model[:, col["WIS relative to baseline"]], (np.cumsum(score) / steps) / (np.cumsum(scoreB) / steps), rtol=1e-9
+        )
+
+    names, summary = table(out, "performance-forecasting-summary-%s-%s" % (QUICK, tail))
+    assert names == list(gp.metrics.SUMMARY_COLUMNS) and summary.shape == (8, 15)
+    assert summary[:, 2].tolist() == [3] * 8  # three windows behind every row
+    expected, _ = gp.forecastSummaryByHorizon(byh[:, :8], 4)
+    np.testing.assert_allclose(summary, expected, rtol=1e-12, equal_nan=True)
+    np.testing.assert_allclose(summary, rolling["summary"], rtol=1e-12, equal_nan=True)
+
+
+def test_baseline_window_setting(tmp_path, mpox):
+    """fitopts_pass['baselineWindow'] changes the baseline and nothing else."""
+    opts = gp.options_forecast().replace(B=5)
+    runs = {}
+    for label, fitopts in (("last", None), ("seven", {"baselineWindow": 7})):
+        gp.rng(1)
+        runs[label] = run_quiet(
+            gp.Run_Forecasting_GrowthModels, 1, 1, 20, 4, opts, fitopts,
+            output_dir=str(tmp_path / label), plot=False, return_scores=True,
+        )  # fmt: skip
+
+    AICcs, curves, scores, _ = runs["last"]
+    AICcs7, curves7, scores7, _ = runs["seven"]
+    assert np.array_equal(AICcs, AICcs7) and np.array_equal(curves, curves7)  # the same fit and bootstrap
+    assert np.array_equal(scores[scores[:, 1] == 1][:, :7], scores7[scores7[:, 1] == 1][:, :7])  # the same model scores
+
+    observed = mpox[20:24, 1]
+    np.testing.assert_allclose(scores[scores[:, 1] == 0][:, 9], np.abs(observed - mpox[19, 1]), rtol=1e-12)
+    np.testing.assert_allclose(scores7[scores7[:, 1] == 0][:, 9], np.abs(observed - np.mean(mpox[13:20, 1])), rtol=1e-12)
+
+    # the default call still returns two outputs
+    gp.rng(1)
+    two = run_quiet(gp.Run_Forecasting_GrowthModels, 1, 1, 20, 4, opts, output_dir=str(tmp_path / "two"), plot=False)
+    assert len(two) == 2 and np.array_equal(two[0], AICcs)
+
+    for bad in (0, 2.5, "week"):
+        with pytest.raises(gp.GrowthPredictError) as e:
+            gp.Run_Forecasting_GrowthModels(
+                1, 1, 20, 4, opts, {"baselineWindow": bad}, output_dir=str(tmp_path / "bad"), plot=False, verbose=False
+            )
+        assert e.value.identifier == "GrowthPredict:baselineWindow"
 
 
 def test_rolling_fits_and_plotRt(tmp_path):

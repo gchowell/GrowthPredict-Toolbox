@@ -18,7 +18,7 @@ import os
 import numpy as np
 from scipy.io import loadmat, savemat
 
-from .metrics import ALPHAQUANTILES
+from .metrics import ALPHAQUANTILES, BYHORIZON_COLUMNS, SUMMARY_COLUMNS
 from .utils import Struct, num2str
 
 QUANT_NAMES_RANKED = ["Q_%.3f" % q for q in ALPHAQUANTILES]
@@ -275,6 +275,21 @@ def write_performance_forecasting(names, tstart1, tend1, forecastingperiod, s):
         names.rolling_csv("performance-forecasting", tstart1, tend1),
         table,
         ["time", "Horizon", "MAE", "MSE", "Coverage 95%PI", "WIS"],
+    )
+
+
+def write_performance_by_horizon(names, tstart1, tend1, scoresByHorizon, summaryByHorizon):
+    """``performance-forecasting-byHorizon`` (one row per window, model and horizon; model 0 is
+    the flat baseline) and ``performance-forecasting-summary`` (averages over the windows)."""
+    writetable(
+        names.rolling_csv("performance-forecasting-byHorizon", tstart1, tend1),
+        scoresByHorizon,
+        ["time"] + list(BYHORIZON_COLUMNS),
+    )
+    writetable(
+        names.rolling_csv("performance-forecasting-summary", tstart1, tend1),
+        summaryByHorizon,
+        list(SUMMARY_COLUMNS),
     )
 
 

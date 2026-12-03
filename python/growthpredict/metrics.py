@@ -1,7 +1,8 @@
 """Predictive quantiles, forecast performance metrics and bound diagnostics.
 
 Python port of ``computeQuantiles.m``, ``computeWIS.m``,
-``computeforecastperformance.m`` and ``boundHitFractions.m``.
+``computeforecastperformance.m``, ``boundHitFractions.m``, ``baselineForecast.m``,
+``scoresAtStep.m``, ``forecastScoresByHorizon.m`` and ``forecastSummaryByHorizon.m``.
 
 Matrices of curves have one row per time point and one column per trajectory,
 as in MATLAB.
@@ -13,8 +14,8 @@ import warnings
 
 import numpy as np
 
-from .errors import GrowthPredictError
-from .utils import quantile
+from .errors import GrowthPredictError, warn
+from .utils import Struct, quantile
 
 ALPHAQUANTILES = np.array(
     [0.010, 0.025, 0.050, 0.100, 0.150, 0.200, 0.250, 0.300, 0.350, 0.400, 0.450, 0.500,
@@ -306,3 +307,343 @@ def boundHitFractions(Phatss, LB, UB, relTol=None):
     fracUB[mask] = np.nan
 
     return fracLB, fracUB, hitLB, hitUB
+
+
+# <============================================================================>
+# <============== Baseline forecast and scores at every horizon ===============>
+# <============================================================================>
+
+# Columns of the table returned by forecastScoresByHorizon (model 0 is the baseline).
+BYHORIZON_COLUMNS = (
+    "model", "horizon", "MAE", "MSE", "Coverage 95%PI", "WIS", "WIS of the baseline",
+    "WIS relative to baseline", "absolute error at this step", "Coverage 95%PI at this step",
+    "WIS at this step",
+)  # fmt: skip
+
+# Columns of the table returned by forecastSummaryByHorizon.
+SUMMARY_COLUMNS = (
+    "model", "horizon", "windows", "MAE", "Coverage 95%PI", "WIS",
+    "WIS relative to baseline (ratio of means)", "WIS relative to baseline (typical ratio)",
+    "share of windows better than baseline", "MAE relative to baseline (ratio of means)",
+    "WIS at this step", "WIS at this step relative to baseline", "Coverage 95%PI at this step",
+    "MAE at this step", "MAE at this step relative to baseline",
+)  # fmt: skip
+
+
+def _sortedQuantile(x, p):
+    """Quantiles of the sorted vector x by the rule of MATLAB's ``quantile``."""
+    n = x.size
+    position = np.minimum(np.maximum(p * n + 0.5, 1), n)
+    lower = np.floor(position).astype(int)
+    upper = np.minimum(lower + 1, n)
+    weight = position - lower
+    return x[lower - 1] * (1 - weight) + x[upper - 1] * weight
+
+
+def _is_whole_number(x):
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return False
+    return np.isfinite(x) and x >= 1 and x == int(x)
+
+
+def baselineForecast(y, horizon, window=1, nSamples=200):
+    """Flat baseline forecast with empirical uncertainty.
+
+    Port of ``baselineForecast.m`` (``subepidemicBaselineForecast.m`` of the
+    SubEpiPredict toolbox). It forecasts ``horizon`` steps beyond the series
+    ``y`` (the calibration data) without any model, and is the reference a
+    model forecast should beat.
+
+    Point forecast: the mean of the last ``window`` observations, for every
+    horizon. ``window = 1`` is the last observation; ``window = 7`` smooths
+    the weekly reporting cycle of daily data.
+
+    Uncertainty: for horizon h the same rule is applied at every earlier time
+    t of the series and its error ``e = y(t+h) - mean(y(t-window+1 : t))`` is
+    recorded. The forecast distribution at horizon h is the point forecast
+    plus these errors and their negatives; both signs keep the median at the
+    point forecast, as in the baseline of the COVID-19 Forecast Hub. Values
+    below 0 are set to 0. If fewer than 5 errors exist for a horizon, those of
+    the longest shorter horizon that has 5 are used; if none has, the
+    uncertainty is not defined (NaN) and only point scores can be computed.
+
+    Returns
+    -------
+    B : Struct
+        ``level`` (the point forecast), ``point`` (one value per horizon),
+        ``samples`` (horizon-by-nSamples: evenly spaced quantiles of the
+        forecast distribution of each horizon, no random numbers),
+        ``nErrors`` (past errors behind each horizon), ``borrowed`` (True
+        where a shorter horizon's errors were used) and ``window``.
+    """
+    try:
+        y = np.asarray(y, dtype=float)
+        ok = y.size > 0 and (y.ndim <= 1 or (y.ndim == 2 and 1 in y.shape)) and bool(np.all(np.isfinite(y)))
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise GrowthPredictError(
+            "GrowthPredict:baselineForecast:series", "The series must be a non-empty vector of finite numbers."
+        )
+    if not _is_whole_number(horizon):
+        raise GrowthPredictError("GrowthPredict:baselineForecast:horizon", "The horizon must be a positive integer.")
+    if not _is_whole_number(window):
+        raise GrowthPredictError("GrowthPredict:baselineForecast:window", "The window must be a positive integer.")
+    if not _is_whole_number(nSamples):
+        raise GrowthPredictError(
+            "GrowthPredict:baselineForecast:nSamples", "The number of samples must be a positive integer."
+        )
+
+    y = y.ravel()
+    n = y.size
+    horizon = int(horizon)
+    nSamples = int(nSamples)
+    window = min(int(window), n)
+
+    B = Struct(
+        level=float(np.mean(y[n - window :])), point=None, samples=np.full((horizon, nSamples), np.nan),
+        nErrors=np.zeros(horizon, dtype=int), borrowed=np.zeros(horizon, dtype=bool), window=window,
+    )  # fmt: skip
+    B.point = np.full(horizon, B.level)
+
+    # rolling mean of the last `window` values, available from t = window on
+    c = np.concatenate(([0.0], np.cumsum(y)))
+    level = (c[window : n + 1] - c[0 : n - window + 1]) / window
+
+    minErrors = 5
+    probabilities = (np.arange(1, nSamples + 1) - 0.5) / nSamples
+    lastGood = None
+    for h in range(1, horizon + 1):
+        nOrigins = n - h - window + 1  # origins t = window, ..., n-h
+        e = y[window + h - 1 : n] - level[:nOrigins] if nOrigins >= 1 else np.zeros(0)
+        B.nErrors[h - 1] = e.size
+        if e.size >= minErrors:
+            lastGood = e
+        elif lastGood is not None:
+            e = lastGood
+            B.borrowed[h - 1] = True
+            B.nErrors[h - 1] = e.size
+        else:
+            continue  # uncertainty not defined at this horizon
+        both = np.sort(np.concatenate([e, -e]))
+        B.samples[h - 1, :] = np.maximum(B.level + _sortedQuantile(both, probabilities), 0)
+    return B
+
+
+def scoresAtStep(average):
+    """Score at step h alone, from the averages over the first h steps.
+
+    Port of ``scoresAtStep.m``. ``average[..., h-1]`` is the mean of a score
+    over forecast steps 1 to h (one row per window, or a single vector); the
+    score of step h alone is ``h*average(h) - (h-1)*average(h-1)``.
+    """
+    average = np.asarray(average, dtype=float)
+    steps = np.arange(1, average.shape[-1] + 1, dtype=float)
+    previous = np.concatenate([np.zeros(average.shape[:-1] + (1,)), average[..., :-1]], axis=-1)
+    return steps * average - (steps - 1) * previous
+
+
+def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts2, forecastingperiod, baselineWindow=1):
+    """Forecast scores of the model and of the flat baseline at every horizon.
+
+    Port of ``forecastScoresByHorizon.m``. The inputs are those of
+    :func:`computeforecastperformance`; the baseline (:func:`baselineForecast`)
+    is built from the observations of the calibration window and scored with
+    the functions that score the model, on the same held-out observations.
+
+    Returns
+    -------
+    scores : ndarray, 2h-by-11 (0-by-11 when the data do not cover the horizon)
+        One row per model (0 = baseline, 1 = growth model) and horizon; columns
+        as in ``BYHORIZON_COLUMNS``. Columns 3 to 6 (MAE, MSE, coverage of the
+        95% prediction interval in %, WIS) summarize forecast steps 1 to h
+        together, as in ``performance-forecasting-*.csv``; column 7 is the WIS
+        of the baseline over the same steps and column 8 the ratio (below 1:
+        the model is better than the baseline). Columns 9 to 11 are the
+        absolute error, the coverage (0 or 100) and the WIS of step h alone.
+    baseline : Struct or None
+        Output of :func:`baselineForecast`.
+    """
+    c1 = np.atleast_2d(np.asarray(curvesforecasts1, dtype=float))
+    c2 = np.atleast_2d(np.asarray(curvesforecasts2, dtype=float))
+    datalatest = np.atleast_2d(np.asarray(datalatest, dtype=float))
+    tf2 = np.asarray(data1).shape[0]
+    h = int(forecastingperiod)
+
+    scores = np.zeros((0, len(BYHORIZON_COLUMNS)))
+    if h < 1 or datalatest.shape[0] < tf2 + h:
+        return scores, None
+
+    yc = datalatest[:tf2, 1]  # observations of the calibration window
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        perf = computeforecastperformance(data1, datalatest, c1, c2, h)
+        _, WISFS, _, _ = computeWIS(data1, datalatest, c2, h)
+    MSEFS, MAEFS, PIFS = perf[6], perf[7], perf[8]
+
+    baseline = baselineForecast(yc, h, baselineWindow)
+
+    # curves in the layout of the model curves: calibration rows hold the data
+    # (they are not scored), forecast rows hold the baseline
+    hasInterval = bool(np.all(np.isfinite(baseline.samples)))
+    samples = baseline.samples if hasInterval else np.tile(baseline.point[:, None], (1, 2))
+    base1 = np.concatenate([yc, baseline.point])[:, None]
+    base2 = np.vstack([np.tile(yc[:, None], (1, samples.shape[1])), samples])
+
+    perfB = computeforecastperformance(data1, datalatest, base1, base2, h)
+    MSEFS_base, MAEFS_base, PIFS_base = perfB[6], perfB[7], perfB[8].copy()
+    if hasInterval:
+        _, WISFS_base, _, _ = computeWIS(data1, datalatest, base2, h)
+    else:
+        # too few past errors for an interval: point scores only
+        WISFS_base = np.column_stack([np.arange(1, h + 1), np.full(h, np.nan)])
+        PIFS_base[:, 1] = np.nan
+        warn(
+            "GrowthPredict:BaselineWithoutInterval",
+            "The calibration window is too short to give the flat baseline an interval "
+            "(%d observations, window %d, horizon %d). Its MAE and MSE are reported; its WIS and coverage are not."
+            % (tf2, baseline.window, h),
+        )
+
+    horizons = np.arange(1, h + 1, dtype=float)
+
+    def block(model, MAE, MSE, PI, WIS):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            relative = np.where(WISFS_base[:, 1] > 0, WIS / WISFS_base[:, 1], np.nan)
+        return np.column_stack([
+            np.full(h, float(model)), horizons, MAE, MSE, PI, WIS, WISFS_base[:, 1], relative,
+            np.maximum(scoresAtStep(MAE), 0), 100 * np.round(scoresAtStep(PI) / 100),
+            np.maximum(scoresAtStep(WIS), 0),
+        ])  # fmt: skip
+
+    scores = np.vstack([
+        block(0, MAEFS_base[:, 1], MSEFS_base[:, 1], PIFS_base[:, 1], WISFS_base[:, 1]),
+        block(1, MAEFS[:, 1], MSEFS[:, 1], PIFS[:, 1], WISFS[:, 1]),
+    ])  # fmt: skip
+
+    return scores, baseline
+
+
+def forecastSummaryByHorizon(scores, horizon):
+    """Average forecast scores over the rolling windows, by model and horizon.
+
+    Port of ``forecastSummaryByHorizon.m`` (``subepidemicRollingSummary.m`` of
+    the SubEpiPredict toolbox, with the MAE at a single step added).
+
+    Parameters
+    ----------
+    scores : array, one row per window, model and horizon
+        Columns: window start, model, horizon, MAE, MSE, coverage of the 95%
+        PI (%), WIS, WIS of the baseline (further columns are ignored). Model 0
+        is the baseline. The scores of horizon h are averages over the first h
+        steps of a forecast.
+    horizon : int
+        The largest horizon.
+
+    Returns
+    -------
+    summary : ndarray, one row per model and horizon, 15 columns
+        1 model; 2 horizon h; 3 number of windows with a score; 4 MAE over the
+        first h steps, mean over the windows; 5 coverage of the 95% PI over the
+        first h steps (%); 6 WIS over the first h steps; 7 WIS relative to the
+        baseline, ratio of means (windows with large counts weigh more); 8 the
+        same, typical ratio (geometric mean over the windows of the ratio;
+        every window weighs the same); 9 share of windows on which the model's
+        WIS is below the baseline's (a tie counts half); 10 MAE relative to the
+        baseline, ratio of means; 11 WIS at step h alone; 12 WIS at step h
+        alone relative to the baseline; 13 coverage of the 95% PI at step h
+        alone (%): the share of windows whose interval held the observation;
+        14 MAE at step h alone; 15 MAE at step h alone relative to the baseline.
+    columns : list of str
+    """
+    columns = list(SUMMARY_COLUMNS)
+    ncol = len(columns)
+    scores = np.asarray(scores, dtype=float)
+    if scores.size == 0:
+        return np.zeros((0, ncol)), columns
+    scores = np.atleast_2d(scores)[:, :8]
+    horizon = int(horizon)
+    windows = np.unique(scores[:, 0])
+    models = np.unique(scores[:, 1])
+    nWindows = windows.size
+
+    # scores of each model as window-by-horizon arrays (NaN where there is no row)
+    maeOf, covOf, wisOf = [], [], []
+    for model in models:
+        mae = np.full((nWindows, horizon), np.nan)
+        cov = np.full((nWindows, horizon), np.nan)
+        wis = np.full((nWindows, horizon), np.nan)
+        rowsModel = scores[scores[:, 1] == model, :]
+        windowIndex = np.searchsorted(windows, rowsModel[:, 0])
+        for k in range(rowsModel.shape[0]):
+            h = int(rowsModel[k, 2])
+            if 1 <= h <= horizon:
+                mae[windowIndex[k], h - 1] = rowsModel[k, 3]
+                cov[windowIndex[k], h - 1] = rowsModel[k, 5]
+                wis[windowIndex[k], h - 1] = rowsModel[k, 6]
+        maeOf.append(mae)
+        covOf.append(cov)
+        wisOf.append(wis)
+
+    baseIdx = np.flatnonzero(models == 0)
+    base = int(baseIdx[0]) if baseIdx.size else None
+    nothing = np.full((nWindows, horizon), np.nan)
+
+    def ratioOfSums(a, b, both):
+        if np.any(both) and np.sum(b[both]) > 0:
+            return np.sum(a[both]) / np.sum(b[both])
+        return np.nan
+
+    rows = []
+    for m, model in enumerate(models):
+        maeM, covM, wisM = maeOf[m], covOf[m], wisOf[m]
+        # scores at step h alone
+        wisStep, covStep, maeStep = scoresAtStep(wisM), scoresAtStep(covM), scoresAtStep(maeM)
+        if base is None:
+            maeB = wisB = wisStepB = maeStepB = nothing
+        else:
+            maeB, wisB = maeOf[base], wisOf[base]
+            wisStepB, maeStepB = scoresAtStep(wisB), scoresAtStep(maeB)
+        for h in range(horizon):
+            row = np.full(ncol, np.nan)
+            row[0] = model
+            row[1] = h + 1
+            have = np.isfinite(maeM[:, h])
+            row[2] = np.sum(have)
+            if row[2] == 0:
+                continue
+            row[3] = np.mean(maeM[have, h])
+            haveCov = np.isfinite(covM[:, h])
+            if np.any(haveCov):
+                row[4] = np.mean(covM[haveCov, h])
+            haveWIS = np.isfinite(wisM[:, h])
+            if np.any(haveWIS):
+                row[5] = np.mean(wisM[haveWIS, h])
+            both = haveWIS & np.isfinite(wisB[:, h])
+            if np.any(both):
+                row[6] = ratioOfSums(wisM[:, h], wisB[:, h], both)
+                positive = both & (wisM[:, h] > 0) & (wisB[:, h] > 0)
+                if np.any(positive):
+                    row[7] = float(np.exp(np.mean(np.log(wisM[positive, h] / wisB[positive, h]))))
+                if model != 0:
+                    better = np.sum(wisM[both, h] < wisB[both, h]) + 0.5 * np.sum(wisM[both, h] == wisB[both, h])
+                    row[8] = better / np.sum(both)
+            row[9] = ratioOfSums(maeM[:, h], maeB[:, h], have & np.isfinite(maeB[:, h]))
+            haveStep = np.isfinite(wisStep[:, h])
+            if np.any(haveStep):
+                row[10] = np.mean(wisStep[haveStep, h])
+            row[11] = ratioOfSums(wisStep[:, h], wisStepB[:, h], haveStep & np.isfinite(wisStepB[:, h]))
+            haveCovStep = np.isfinite(covStep[:, h])
+            if np.any(haveCovStep):
+                row[12] = np.mean(covStep[haveCovStep, h])
+            haveMaeStep = np.isfinite(maeStep[:, h])
+            if np.any(haveMaeStep):
+                row[13] = np.mean(maeStep[haveMaeStep, h])
+            row[14] = ratioOfSums(maeStep[:, h], maeStepB[:, h], haveMaeStep & np.isfinite(maeStepB[:, h]))
+            rows.append(row)
+
+    summary = np.vstack(rows) if rows else np.zeros((0, ncol))
+    return summary, columns

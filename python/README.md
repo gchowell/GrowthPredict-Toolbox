@@ -144,6 +144,13 @@ def options_Rt_daily():
 
 The files in `./output` have the names and columns given in the main README. The MAT files are written with `scipy.io.savemat` and hold the variables named there (`P_model1d`, `Phatss_model1`, `fitDiagnostics_model1d`, `forecast_model12`, `timevect2`, `dist1_boot`, `poissonFallback` and the others used by the plotting functions), not the whole workspace. Read one in Python with `gp.io.load_mat(path)`.
 
+`Run_Forecasting_GrowthModels` also writes the forecast scores of the model and of the flat baseline at every horizon (`performance-forecasting-byHorizon-*.csv`) and their summary over the windows (`performance-forecasting-summary-*.csv`), described in the main README under "Scores at each horizon and the baseline". With `return_scores=True` it returns the two tables after its two usual outputs, like the third and fourth outputs of the MATLAB function. The averaging window of the baseline is set with `fitopts_pass={'baselineWindow': 7}`.
+
+```python
+gp.rng(1)
+AICcs, curves, scoresByHorizon, summaryByHorizon = gp.Run_Forecasting_GrowthModels(1, 6, 20, 4, return_scores=True)
+```
+
 | Figure number | Contents |
 | --- | --- |
 | 100 + i | Parameter histograms, fit and forecast of the window starting at row i (runners, `plotForecast_GrowthModels`) |
@@ -181,8 +188,8 @@ A runner or plotting function called with a first window beyond the last possibl
 From the `python` folder:
 
 ```bash
-python -m pytest                    # 155 tests, about 2.5 minutes
-python -m pytest -m "not slow"      # 123 tests without the end-to-end runs, about 20 seconds
+python -m pytest                    # 177 tests, about 3.5 minutes
+python -m pytest -m "not slow"      # 143 tests without the end-to-end runs, about 20 seconds
 ```
 
 | Test file | What it checks |
@@ -190,6 +197,7 @@ python -m pytest -m "not slow"      # 123 tests without the end-to-end runs, abo
 | `test_getRt.py`, `test_selectRtRows.py`, `test_optionsRt.py`, `test_doublingTime.py`, `test_gompertz.py`, `test_rInterval.py`, `test_parameterTitle.py`, `test_forecastPanelGrid.py`, `test_adjustLastWindowStart.py` | The nine MATLAB test files of `forecasting_growthmodels code/tests`, test for test, with the same reference values and tolerances |
 | `test_models_objective.py` | Closed-form solutions of the exponential, generalized-growth, logistic, Richards and Gompertz models; Poisson and negative-binomial objectives against `scipy.stats`; AICc and parameter counts |
 | `test_fit_model_options.py` | Outputs of `fit_model`, supplied bounds, optimizer settings, bounds of the error model, input checks |
+| `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |
 | `test_utils_options.py` | Data loader, cumulative files, moving average, the 19 options functions |
 | `test_runners.py` | Runners and plotting functions end to end: file names, table layouts, the README quick start, every estimation method and model, rolling windows, 16 and 24 windows in one panel figure, a last window start beyond the series, forecasts beyond the data, messages |

@@ -190,6 +190,24 @@ Forecast scores at horizon `h` summarize **all of the first `h` held-out observa
 
 *Forecast performance of the quick-start forecast against horizon: MAE, MSE, coverage of the 95% prediction interval and WIS. The value at horizon $h$ summarizes the first $h$ held-out observations.*
 
+### Scores at each horizon and the baseline
+
+A score over the first `h` steps averages an error one step ahead with an error `h` steps ahead, and a score by itself does not say whether the model is worth using. The forecast runner therefore also writes two files that separate the steps and compare the model with a forecast that needs no model.
+
+The **flat baseline** repeats the last observation of the calibration window at every horizon. Its interval at horizon `h` comes from the errors the same rule made `h` steps ahead earlier in the window, taken with both signs so that the median stays at the point forecast. It is scored with the same functions, on the same held-out observations. To average the last seven observations instead (daily data with a weekly reporting cycle), pass `struct('baselineWindow', 7)` as the last argument of the runner. [Baseline](forecasting_growthmodels%20code/baselineForecast.m) · [Scores by horizon](forecasting_growthmodels%20code/forecastScoresByHorizon.m) · [Summary over windows](forecasting_growthmodels%20code/forecastSummaryByHorizon.m)
+
+```matlab
+rng(1, 'twister');
+[~, ~, scoresByHorizon, summaryByHorizon] = Run_Forecasting_GrowthModels(1, 6, 20, 4);
+```
+
+| File in `output/` | Rows | What to read |
+| --- | --- | --- |
+| `performance-forecasting-byHorizon-*.csv` | One per window, model and horizon. Model `0` is the baseline and `1` the growth model. | MAE, MSE, coverage and WIS over steps 1 to `h`, the WIS of the baseline over the same steps and their ratio, then the absolute error, coverage (0 or 100) and WIS **at step `h` alone**. |
+| `performance-forecasting-summary-*.csv` | One per model and horizon. | The means over the windows, the number of windows, and the comparison with the baseline: the ratio of mean WIS, the geometric mean of the per-window ratios, the share of windows in which the model has the lower WIS, and the same ratios for MAE. Each is given over steps 1 to `h` and at step `h` alone. |
+
+A relative WIS below 1 means the model scored better than the baseline. The ratio of means weighs windows with large counts more, because the scores grow with the counts; the geometric mean and the share of windows weigh every window the same. Coverage at a single step is the share of windows whose interval held the observation, so it needs many windows to mean anything: with six windows it moves in steps of 17 points. Rolling windows overlap and their scores are not independent, so a difference seen on a handful of windows is weak evidence. With a short calibration window the baseline can have fewer than five past errors; it then has no interval, its WIS and coverage are `NaN`, and only MAE is compared.
+
 ## Outputs and diagnostics
 
 The runners write results to `output/`. In rolling summaries, `time` is the one-based window-start row. In trajectory files it is the input time label. The second MATLAB output of either runner contains the bootstrap model trajectories for the **last** window processed. The per-window MAT files retain the other windows.
@@ -203,6 +221,7 @@ The runners write results to `output/`. In rolling summaries, `time` is the one-
 | `Fit-*.csv`, `Forecast-*.csv` | Observations, predictive median and 95% prediction limits from the plotting functions. A forecast file contains calibration rows followed by forecast rows. For projections beyond the data, future time labels and observations can both be `NaN`. Use the MAT file's `timevect2` for forecast times. |
 | `quantile-fit-*.csv`, `quantile-forecast-*.csv` | 23 predictive quantiles from 0.010 to 0.990. Rows match the trajectory file in order. Use that file or `timevect2` for time labels. |
 | `performance-calibration-*.csv`, `performance-forecasting-*.csv` | Calibration length or forecast horizon, MAE, MSE, 95% prediction interval coverage and WIS. The performance MAT files also store RMSE and mean interval score. |
+| `performance-forecasting-byHorizon-*.csv`, `performance-forecasting-summary-*.csv` | Forecast scores of the model and of the flat baseline at every horizon, per window and averaged over the windows. See [Scores at each horizon and the baseline](#scores-at-each-horizon-and-the-baseline). |
 | `Forecast-growthModel-*.mat` | One workspace per window, including `P_model1d` (observed-data estimate), `Phatss_model1` (bootstrap parameter draws), `fitDiagnostics_model1d` (optimizer details) and `forecast_model12` (predictive draws). Fit-only filenames have `forecastingperiod-0`. |
 
 When reading a parameter interval, first check whether the best fit reached a bound and how often refits reached that same bound. A displayed interval endpoint can reflect an optimizer limit. The runners warn when more than 5% of refits hit either individual bound, when the observed-data estimate lies outside its bootstrap interval, or when `startAgreement` is below 0.5. This last statistic compares the converged local solutions returned by `MultiStart` with the best objective. Fixed parameters have `NaN` bound-hit fractions. [Bound-hit calculation](forecasting_growthmodels%20code/boundHitFractions.m)

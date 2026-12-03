@@ -6,12 +6,15 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 Checked in Python. In MATLAB `runtests('tests')` passes 60 of 60, the three fit plotting functions were run with an adjusted last window start and `plotForecast_GrowthModels.m` with 16 windows (figure 400: 16 panels, 4-by-4). See `docs/validation/plot-windows.md`.
 
+The forecast scores at each horizon and the flat baseline (under Added) were checked in Python: the unit tests, an end-to-end run of six windows whose files were recomputed step by step from the saved predictive draws, and the full test suite. In MATLAB `runtests('tests')` passes 73 of 73 with the two new test files, and `Run_Forecasting_GrowthModels(1, 6, 20, 4)` with `rng(1, 'twister')` runs to the end and writes both new files; its baseline scores equal those of Python (WIS at steps 1 to 4: 92.66, 180.02, 244.41, 294.80), and the WIS of the model relative to the baseline is 0.83, 0.41, 0.27 and 0.20 against 0.82, 0.41, 0.27 and 0.20 in Python, where the random numbers differ.
+
 ### Rerun
 
-- **Nothing.** No fitted value, forecast or exported number changes.
+- **Nothing.** No fitted value, forecast or exported number changes. The new files are written next to the existing ones.
 
 ### Fixed
 
+- **`Run_Forecasting_GrowthModels.m` called with outputs when no window fits** (`incompatible tstart and tend values`) stopped with an unassigned output. The outputs are now empty, as the changelog of the plotting functions already said.
 - **`plotForecast_GrowthModels.m`: panel of forecasts (figure 400) with 16, 24, 32, 36, 40, 48, … windows.** The grid had fewer panels than windows whenever the number of windows has four or more prime factors, and the function stopped at the fifth window. The grid now comes from `forecastPanelGrid.m`. Layouts for other counts are unchanged (six windows: 2-by-3).
 - **`plotForecast_GrowthModels.m`: figure 400 with more than 11 windows** kept the panel of the last window only, because `close all` at each window closed it too. The other figures are still closed at each window; figure 400 is kept.
 - **Plotting functions after a run in which the runner moved the last window start back** (`plotFit_GrowthModels.m`, `plotForecast_GrowthModels.m`, `plotFit_ReproductionNumber.m`, `plotForecast_ReproductionNumber.m`, `plotRt.m`). When the series is too short for the requested `tend1`, the runners use the last window that fits and name their files with it; the plotting functions used the requested value and looked for files that had not been written. They now apply the same rule (`adjustLastWindowStart.m`). With no window left they print `incompatible tstart and tend values` and return empty outputs, like the runners.
@@ -19,6 +22,11 @@ Checked in Python. In MATLAB `runtests('tests')` passes 60 of 60, the three fit 
 
 ### Added
 
+- **Forecast scores at each horizon, and a baseline to compare them with** (`Run_Forecasting_GrowthModels.m`). Until now a score at horizon `h` was the average over forecast steps 1 to `h`, and there was no reference forecast. The runner now also writes `performance-forecasting-byHorizon-*.csv` (one row per window, model and horizon, with the scores over steps 1 to `h` and at step `h` alone, for the growth model and for a flat baseline) and `performance-forecasting-summary-*.csv` (the means over the windows and the scores relative to the baseline), returns both tables as its third and fourth outputs, and prints the summary. `performance-forecasting-*.csv` is unchanged. See "Scores at each horizon and the baseline" in `README.md`.
+- **`baselineForecast.m`**: the flat baseline, the last observation (or the mean of the last `window` observations) with an interval from the past errors of the same rule. Ported from `subepidemicBaselineForecast.m` of the SubEpiPredict toolbox. `struct('baselineWindow',7)` as the last input of the runner sets the window.
+- **`forecastScoresByHorizon.m`, `scoresAtStep.m`, `forecastSummaryByHorizon.m`**: the scores of one window at every horizon, the score of a single step recovered from the averages, and the summary over windows (ported from `subepidemicRollingSummary.m`, with the MAE at a single step added).
+- **`tests/test_baselineForecast.m` and `tests/test_forecastScoresByHorizon.m`** (13 tests).
+- **Python:** `baselineForecast`, `forecastScoresByHorizon`, `scoresAtStep` and `forecastSummaryByHorizon` in `growthpredict/metrics.py`, the same two files from `Run_Forecasting_GrowthModels`, `return_scores=True` for the two tables, and 22 tests.
 - **`forecastPanelGrid.m`** gives the rows and columns of figure 400 for any number of windows.
 - **`adjustLastWindowStart.m`** holds the rule of the runners for the last window start.
 - **`tests/test_forecastPanelGrid.m` and `tests/test_adjustLastWindowStart.m`** (11 tests; no toolbox needed).

@@ -22,7 +22,14 @@ from . import io as gpio
 from .aicc import get_nparams, getAICc, growthAICcCountAdjustment
 from .errors import GrowthPredictError, warn
 from .fitting import fit_model, initialParams
-from .metrics import boundHitFractions, computeforecastperformance, computeQuantiles, computeWIS
+from .metrics import (
+    boundHitFractions,
+    computeforecastperformance,
+    computeQuantiles,
+    computeWIS,
+    forecastScoresByHorizon,
+    forecastSummaryByHorizon,
+)
 from .noise import AddErrorStructure, estimatePearsonDispersion
 from .options import options_fit, options_forecast, resolve_options
 from .utils import adjustLastWindowStart, get_rng, load_timeseries, quantile
@@ -81,7 +88,7 @@ def Run_Fit_GrowthModels(
     return _run(
         "fit", tstart1_pass, tend1_pass, windowsize1_pass, None, options_pass, fitopts_pass,
         input_dir, output_dir, plot, verbose, rng,
-    )  # fmt: skip
+    )[:2]  # fmt: skip
 
 
 def Run_Forecasting_GrowthModels(
@@ -97,6 +104,7 @@ def Run_Forecasting_GrowthModels(
     plot=True,
     verbose=True,
     rng=None,
+    return_scores=False,
 ):
     """Fit a growth model and forecast, for one or more windows, with quantified uncertainty.
 
@@ -111,11 +119,23 @@ def Run_Forecasting_GrowthModels(
     forecast_model1 : ndarray
         Bootstrap model trajectories (calibration and forecast rows) of the
         last window, one column per refit.
+    scoresByHorizon, summaryByHorizon : ndarray
+        Only with ``return_scores=True`` (the third and fourth outputs of the
+        MATLAB function): the forecast scores of the model and of the flat
+        baseline at every horizon, one row per window, model and horizon
+        (``performance-forecasting-byHorizon-*.csv``), and their averages over
+        the windows (``performance-forecasting-summary-*.csv``). See
+        :func:`growthpredict.forecastScoresByHorizon` and
+        :func:`growthpredict.forecastSummaryByHorizon`. The averaging window of
+        the baseline is 1 (the last observation); pass
+        ``fitopts_pass={'baselineWindow': 7}`` for daily data with a weekly
+        reporting cycle.
     """
-    return _run(
+    out = _run(
         "forecast", tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod_pass, options_pass,
         fitopts_pass, input_dir, output_dir, plot, verbose, rng,
     )  # fmt: skip
+    return out if return_scores else out[:2]
 
 
 def _ci(P, Phatss, k):
@@ -189,6 +209,18 @@ def _run(
             )
         fitopts.update(fitopts_pass)
 
+    # Averaging window of the flat baseline the forecasts are compared with (baselineForecast):
+    # 1 = the last observation. It travels with the optional settings but is not an optimizer setting.
+    baselineWindow = fitopts.pop("baselineWindow", None)
+    if baselineWindow is None or np.size(baselineWindow) == 0:
+        baselineWindow = 1
+    if not (isinstance(baselineWindow, (int, float, np.integer, np.floating)) and not isinstance(baselineWindow, bool)
+            and np.isfinite(baselineWindow) and baselineWindow >= 1 and baselineWindow == int(baselineWindow)):  # fmt: skip
+        raise GrowthPredictError(
+            "GrowthPredict:baselineWindow", "fitopts_pass['baselineWindow'] must be a positive integer."
+        )
+    baselineWindow = int(baselineWindow)
+
     M = int(opts.B)  # number of bootstrap realizations to characterize parameter uncertainty
 
     # <==============================================================================>
@@ -256,7 +288,7 @@ def _run(
             "MCSES", "SCIs", "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs",
             "startAgreements", "bestFitOnBounds", "RMSECSS", "MSECSS", "MAECSS", "PICSS", "MISCSS",
             "RMSEFSS", "MSEFSS", "MAEFSS", "PIFSS", "MISFSS", "WISCSS", "WISFSS", "quantilescs",
-            "quantilesfs", "AICcs",
+            "quantilesfs", "AICcs", "scoresByHorizon",
         )
     }  # fmt: skip
 
@@ -273,7 +305,7 @@ def _run(
             "incompatible tstart and tend values: the first window starts at row %d, the last possible "
             "window of %d observations starts at row %d. Nothing was run." % (tstart1, windowsize1, tend1),
         )
-        return np.zeros((0, 5)), np.zeros((0, 0))
+        return np.zeros((0, 5)), np.zeros((0, 0)), np.zeros((0, 12)), np.zeros((0, 15))
 
     names = gpio.OutputNames(
         output_dir, cadfilename1, flag1, fixI0, method1, dist1, windowsize1, forecastingperiod, caddisease, datatype
@@ -510,6 +542,16 @@ def _run(
             acc["MISFSS"].append(MISFS_model1[-1, -1])
             acc["WISFSS"].append(WISFS_model1[-1, -1])
 
+            # Scores of every horizon, next to those of the flat baseline (model 0), which
+            # is built from the observations of this window and scored on the same targets.
+            scoresByHorizon_model1, _ = forecastScoresByHorizon(
+                data1, datalatest, forecast_model1, forecast_model12, forecastingperiod, baselineWindow
+            )
+            if scoresByHorizon_model1.shape[0] > 0:
+                acc["scoresByHorizon"].append(
+                    np.column_stack([np.full(scoresByHorizon_model1.shape[0], float(i)), scoresByHorizon_model1])
+                )
+
         # <==================================================================================================>
         # <========== Compute quantiles of the calibration and forecasting periods and store ================>
         # <==================================================================================================>
@@ -676,6 +718,9 @@ def _run(
 
     AICcs = summary["AICcs"]
 
+    scoresByHorizon = summary["scoresByHorizon"] if summary["scoresByHorizon"].size else np.zeros((0, 12))
+    summaryByHorizon, _ = forecastSummaryByHorizon(scoresByHorizon, forecastingperiod)
+
     # save model parameters from tstart1 to tend1
     gpio.save_mat(
         names.summary_mat("parameters", tstart1, tend1),
@@ -724,6 +769,9 @@ def _run(
     if forecast_mode and getperformance and forecastingperiod > 0 and summary["MAEFSS"].size > 0:
         gpio.write_performance_forecasting(names, tstart1, tend1, forecastingperiod, summary)
 
+    if forecast_mode and getperformance and forecastingperiod > 0 and scoresByHorizon.shape[0] > 0:
+        gpio.write_performance_by_horizon(names, tstart1, tend1, scoresByHorizon, summaryByHorizon)
+
     if verbose:
         print_options_summary(
             "options_forecast" if forecast_mode else "options_fit", cadfilename1, caddisease, datatype, method1,
@@ -736,7 +784,10 @@ def _run(
         print("Accepted bootstrap datasets: %d" % acceptedBootstrap)
         print("Unresolved bootstrap datasets: %d\n" % (requestedBootstrap - acceptedBootstrap))
 
-    return AICcs, (forecast_model1 if forecast_mode else fit_model1)
+        if forecast_mode and getperformance and summaryByHorizon.shape[0] > 0:
+            print_summary_by_horizon(summaryByHorizon)
+
+    return AICcs, (forecast_model1 if forecast_mode else fit_model1), scoresByHorizon, summaryByHorizon
 
 
 # <============================================================================>
@@ -762,6 +813,29 @@ def _stack(rows):
     if first.ndim == 1:
         return np.vstack([np.asarray(r, dtype=float) for r in rows])
     return np.vstack(rows)  # blocks of quantiles
+
+
+def print_summary_by_horizon(summaryByHorizon):
+    """Forecast scores of the model next to the flat baseline, one line per horizon."""
+    model = summaryByHorizon[summaryByHorizon[:, 0] == 1]
+    base = summaryByHorizon[summaryByHorizon[:, 0] == 0]
+    if model.shape[0] == 0:
+        return
+    nWindows = int(np.nanmax(model[:, 2]))
+    print("Forecast scores by horizon, %d window(s). WIS relative to the flat baseline: below 1 = better." % nWindows)
+    print("  %7s %12s %12s %14s %14s %16s" % (
+        "horizon", "WIS (model)", "WIS (base)", "relative WIS", "relative WIS", "coverage 95% PI"))
+    print("  %7s %12s %12s %14s %14s %16s" % ("", "at step h", "at step h", "at step h", "steps 1 to h", "at step h (%)"))
+    for row in model:
+        b = base[base[:, 1] == row[1]]
+        baseStep = b[0, 10] if b.shape[0] else np.nan
+        print("  %7d %12.2f %12.2f %14.2f %14.2f %16.1f" % (row[1], row[10], baseStep, row[11], row[6], row[12]))
+    if nWindows < 10:
+        print(
+            "  Only %d window(s): rolling windows overlap, so a difference between the model and the "
+            "baseline is weak evidence at this number." % nWindows
+        )
+    print("")
 
 
 def print_options_summary(
