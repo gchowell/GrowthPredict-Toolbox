@@ -533,8 +533,7 @@ end
 
 %[i AICc part1 part2 numparams]];
 
-T = array2table(AICcs);
-T.Properties.VariableNames(1:5) = {'time','AICc','AICc part1','AICc part2','numparams'};
+T = growthAICcTable(AICcs);
 writetable(T,strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 % <========================================================================================>

@@ -651,6 +651,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         T = array2table(forecastdata);
         T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
+        T = addForecastMedians(T,median(forecast_model1,2),true);
         writetable(T,strcat('./output/Forecast-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
     else
@@ -663,6 +664,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         T = array2table(forecastdata);
         T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
+        T = addForecastMedians(T,median(forecast_model1,2),true);
         writetable(T,strcat('./output/Forecast-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
     end

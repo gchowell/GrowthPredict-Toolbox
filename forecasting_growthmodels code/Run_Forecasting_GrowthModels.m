@@ -42,7 +42,9 @@ if ~isa(options_pass,'function_handle')
     error('GrowthPredict:options','options_pass must be a function handle, e.g. @options_forecast.');
 end
 
-[cadfilename1_INP,caddisease_INP,datatype_INP, dist1_INP, numstartpoints_INP,M_INP,flag1_INP,model_name1_INP,fixI0_INP,getperformance_INP,forecastingperiod_INP,windowsize1_INP,tstart1_INP,tend1_INP]=options_pass();
+% A fifteenth optional output sets the averaging window for this dataset.
+extraOptions = cell(1,double(nargout(options_pass) >= 15));
+[cadfilename1_INP,caddisease_INP,datatype_INP, dist1_INP, numstartpoints_INP,M_INP,flag1_INP,model_name1_INP,fixI0_INP,getperformance_INP,forecastingperiod_INP,windowsize1_INP,tstart1_INP,tend1_INP,extraOptions{:}]=options_pass();
 
 % Results are written to ./output; create it when missing.
 if ~exist('./output','dir')
@@ -100,6 +102,9 @@ end
 % 1 = the last observation. It travels with the optional settings but is not an optimizer
 % setting, so it is taken out of fitopts.
 baselineWindow=1;
+if ~isempty(extraOptions) && ~isempty(extraOptions{1})
+    baselineWindow=extraOptions{1};
+end
 if isfield(fitopts,'baselineWindow')
     if ~isempty(fitopts.baselineWindow)
         baselineWindow=fitopts.baselineWindow;
@@ -506,7 +511,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
             % Scores of every horizon, next to those of the flat baseline (model 0), which
             % is built from the observations of this window and scored on the same targets.
-            [scoresByHorizon_model1,baseline_model1,byHorizonColumns]=forecastScoresByHorizon(data1,datalatest,forecast_model1,forecast_model12,forecastingperiod,baselineWindow);
+            [scoresByHorizon_model1,baseline_model1,byHorizonColumns]=forecastScoresByHorizon(data(t_window,1:2),datalatest,forecast_model1,forecast_model12,forecastingperiod,baselineWindow);
 
             scoresByHorizon=[scoresByHorizon;[i+zeros(size(scoresByHorizon_model1,1),1) scoresByHorizon_model1]];
 
@@ -790,8 +795,7 @@ save(strcat('./output/QuantilesCalibration-growthModel-',cadfilename1,'-flag1-',
 
 %[i AICc part1 part2 numparams]];
 
-T = array2table(AICcs);
-T.Properties.VariableNames(1:5) = {'time','AICc','AICc part1','AICc part2','numparams'};
+T = growthAICcTable(AICcs);
 writetable(T,strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 
@@ -925,6 +929,9 @@ if getperformance && forecastingperiod>0 && isempty(scoresByHorizon)==0
 
     T = array2table(scoresByHorizon);
     T.Properties.VariableNames(1:size(scoresByHorizon,2)) = [{'time'} byHorizonColumns];
+    T.baseline_window = repmat(min(baselineWindow,windowsize1),height(T),1);
+    T = addLeadScoreColumns(T,[scoresByHorizon(:,10) scoresByHorizon(:,10).^2 scoresByHorizon(:,11:12)], ...
+        scoresByHorizon(:,[4 5 6 7]));
     writetable(T,strcat('./output/performance-forecasting-byHorizon-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
     T = array2table(summaryByHorizon);

@@ -787,10 +787,7 @@ save(strcat('./output/QuantilesCalibration-growthModel-',cadfilename1,'-flag1-',
 
 %[i AICc part1 part2 numparams];
 
-T = array2table(AICcs);
-T
-
-T.Properties.VariableNames(1:5) = {'time','AICc','AICc part1','AICc part2','numparams'};
+T = growthAICcTable(AICcs);
 
 T.Properties.VariableNames
 

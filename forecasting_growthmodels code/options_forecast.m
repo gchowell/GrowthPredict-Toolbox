@@ -8,7 +8,7 @@
 % < Author: Gerardo Chowell  ==================================================>
 % <============================================================================>
 
-function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, model_name1, fixI0, getperformance, forecastingperiod, windowsize1, tstart1, tend1] = options_forecast
+function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, model_name1, fixI0, getperformance, forecastingperiod, windowsize1, tstart1, tend1, baselineWindow] = options_forecast
 
 % OPTIONS_FORECAST  GrowthPredict options for forecasting with growth models
 %
@@ -19,7 +19,7 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, m
 % Usage
 %   [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, ...
 %    flag1, model_name1, fixI0, getperformance, forecastingperiod, ...
-%    windowsize1, tstart1, tend1] = options_forecast;
+%    windowsize1, tstart1, tend1, baselineWindow] = options_forecast;
 %
 % Returns
 %   cadfilename1      char     Base name of the input file in ./input ('<cadfilename1>.txt')
@@ -35,7 +35,8 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, m
 %   forecastingperiod int      Forecast horizon (steps ahead)
 %   windowsize1       int      Rolling-window length (time steps)
 %   tstart1           int      Start index of the first rolling window
-%   tstart1         int        Start index of the first rolling window
+%   tend1             int      Start index of the last rolling window
+%   baselineWindow    int      1 for weekly or longer intervals, 7 for daily counts
 
 %
 % Input data (./input)
@@ -88,6 +89,7 @@ global method1; % Parameter estimation method
 %       differenced into incidence on load; all other files are used as-is.
 
 cadfilename1 = 'Most_Recent_Timeseries_US-CDC'; % Name of the time-series data file
+baselineWindow = 1; % weekly mpox data; set to 7 for daily counts
 caddisease = 'Mpox';                            % Name of the disease or subject related to the data
 datatype = 'cases';                             % Type of data (e.g., cases, deaths, hospitalizations)
 

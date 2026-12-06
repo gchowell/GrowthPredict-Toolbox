@@ -6,7 +6,7 @@ function [scores,baseline,columns] = forecastScoresByHorizon(data1,datalatest,cu
 %   [...] = forecastScoresByHorizon(...,baselineWindow)
 %
 %   The first five inputs are those of computeforecastperformance.m:
-%     data1             calibration window (only its length is used)
+%     data1             observations available at the forecast origin, [time,value]
 %     datalatest        observations from the start of the window to the end
 %                       of the series, [time, value]
 %     curvesforecasts1  model trajectories of the bootstrap refits (no
@@ -63,11 +63,15 @@ if h<1 || size(datalatest,1)<tf2+h
     return
 end
 
-yc = datalatest(1:tf2,2);   % observations of the calibration window
+if size(data1,2) >= 2
+    yc = data1(:,2);  % as reported at the forecast origin
+else
+    yc = datalatest(1:tf2,2);  % older length-only inputs
+end
 
 % growth model
 [~,~,~,~,~,~,MSEFS,MAEFS,PIFS] = computeforecastperformance(data1,datalatest,curvesforecasts1,curvesforecasts2,h);
-[~,WISFS] = computeWIS(data1,datalatest,curvesforecasts2,h);
+[~,WISFS,~,issued,wisStep] = computeWIS(data1,datalatest,curvesforecasts2,h);
 
 % flat baseline
 baseline = baselineForecast(yc,h,baselineWindow);
@@ -87,19 +91,23 @@ baseline2 = [repmat(yc,1,size(samples,2));samples];
 [~,~,~,~,~,~,MSEFS_base,MAEFS_base,PIFS_base] = computeforecastperformance(data1,datalatest,baseline1,baseline2,h);
 
 if hasInterval
-    [~,WISFS_base] = computeWIS(data1,datalatest,baseline2,h);
+    [~,WISFS_base,~,issuedBase,wisStepBase] = computeWIS(data1,datalatest,baseline2,h);
 else
     % too few past errors for an interval: point scores only
     WISFS_base = [(1:h)' NaN(h,1)];
     PIFS_base(:,2) = NaN;
+    wisStepBase = NaN(h,1);
+    issuedBase = NaN(h,23);
     warning('GrowthPredict:BaselineWithoutInterval', ...
         ['The calibration window is too short to give the flat baseline an interval ', ...
          '(%d observations, window %d, horizon %d). Its MAE and MSE are reported; its WIS and coverage are not.'], ...
         tf2,baseline.window,h);
 end
 
-scores = [localBlock(0,MAEFS_base(:,2),MSEFS_base(:,2),PIFS_base(:,2),WISFS_base(:,2),WISFS_base(:,2)); ...
-          localBlock(1,MAEFS(:,2),MSEFS(:,2),PIFS(:,2),WISFS(:,2),WISFS_base(:,2))];
+rows = tf2+(1:h);
+truth = datalatest(rows,2);
+scores = [localBlock(0,MAEFS_base(:,2),MSEFS_base(:,2),PIFS_base(:,2),WISFS_base(:,2),WISFS_base(:,2),wisStepBase,truth,baseline.point,issuedBase); ...
+          localBlock(1,MAEFS(:,2),MSEFS(:,2),PIFS(:,2),WISFS(:,2),WISFS_base(:,2),wisStep,truth,median(curvesforecasts1(rows,:),2),issued)];
 
 end
 
@@ -108,7 +116,7 @@ end
 % <============================ Local functions ===============================>
 % <============================================================================>
 
-function block = localBlock(model,MAE,MSE,PI,WIS,WISbase)
+function block = localBlock(model,MAE,MSE,PI,WIS,WISbase,wisStep,truth,point,issued)
 % Rows of one model: scores over steps 1 to h, and at step h alone.
 
 h = numel(MAE);
@@ -117,13 +125,10 @@ relative = NaN(h,1);
 positive = WISbase>0;
 relative(positive) = WIS(positive)./WISbase(positive);
 
-errorStep = scoresAtStep(MAE')';
-errorStep(errorStep<0) = 0;                 % rounding; NaN stays NaN
-
-coverageStep = 100*round(scoresAtStep(PI')'/100);   % 0 or 100
-
-wisStep = scoresAtStep(WIS')';
-wisStep(wisStep<0) = 0;
+errorStep = abs(truth-point);
+lower = issued(:,2); upper = issued(:,22);
+coverageStep = 100*double(truth>=lower & truth<=upper);
+coverageStep(~isfinite(truth) | ~isfinite(lower) | ~isfinite(upper)) = NaN;
 
 block = [model+zeros(h,1) (1:h)' MAE MSE PI WIS WISbase relative errorStep coverageStep wisStep];
 

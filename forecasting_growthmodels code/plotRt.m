@@ -482,6 +482,7 @@ disp(['mean WIS=',num2str(mean(performanceC(:,6)))])
 %time	AICc	AICc part1	AICc part2	numparams
 
 AICcs=csvread(strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+AICcs=AICcs(:,1:5); % Original numeric return format.
 
 figure
 
