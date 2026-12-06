@@ -17,6 +17,7 @@ phenomenological growth models. Sci Rep 14, 1630 (2024).
 https://doi.org/10.1038/s41598-024-51852-8
 """
 
+from .benchmark import benchmark_point_scores
 from .aicc import get_nparams, getAICc, growthAICcCountAdjustment
 from .doubling import getDoublingTimeCurve
 from .errors import GrowthPredictError, GrowthPredictWarning

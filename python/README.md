@@ -1,5 +1,7 @@
 # GrowthPredict for Python
 
+[Compare issued predictive medians on shared held-out targets](../docs/point-benchmark/README.md) using `benchmark_point_scores`.
+
 A Python port of the GrowthPredict MATLAB toolbox: fit phenomenological growth models to incidence data and forecast how many new events will occur in each of the next few observation intervals, with a parametric bootstrap for the uncertainty in parameters and predictions.
 
 Functions keep their MATLAB names and argument order, and the output files keep their MATLAB names and layouts, so the [main README](../README.md) describes this port as well. This page covers what is specific to Python.
