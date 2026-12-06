@@ -503,7 +503,7 @@ def _rolling_summary(W):
 
 
 def _forecast_table(W, windowsize1, forecastingperiod):
-    """[time, data, median, LB, UB] over calibration and forecast rows; NaN beyond the data."""
+    """Calibration and forecast rows with prediction limits and the point forecast used for scoring."""
     median1, LB1, UB1, _ = _prediction_limits(W.forecast_model12)
     n = windowsize1 + forecastingperiod
     time = np.full(n, np.nan)
@@ -511,7 +511,9 @@ def _forecast_table(W, windowsize1, forecastingperiod):
     m = min(n, W.data_all.size)
     time[:m] = W.timevect_all[:m]
     obs[:m] = W.data_all[:m]
-    return np.column_stack([time, obs, median1, LB1, UB1])
+    model_median = np.median(W.forecast_model1, axis=1)
+    return np.column_stack([time, obs, median1, LB1, UB1, np.maximum(median1, 0),
+                            model_median, model_median, np.ones(n)])
 
 
 def _performance_figure(num, W, fs):
@@ -924,7 +926,8 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
         gpio.writetable(
             s.names.window_csv_tstart_last("Forecast", i),
             _forecast_table(W, s.windowsize1, forecastingperiod),
-            ["time", "data", "median", "LB", "UB"],
+            ["time", "data", "median", "LB", "UB", "predictive_median", "model_median",
+             "point_forecast", "point_score_uses_model_median"],
         )
 
         if not with_rt:
@@ -1187,6 +1190,7 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     # plot AICc
 
     _, AICcs = gpio.readtable(s.names.rolling_csv("AICcs-rollingwindow", tstart1, tend1))
+    AICcs = AICcs[:, :5]  # Preserve the original numeric return format.
 
     fig = plt.figure(num=604, figsize=(6.4, 4.8), clear=True, facecolor="white")
     ax = fig.add_subplot(1, 1, 1)

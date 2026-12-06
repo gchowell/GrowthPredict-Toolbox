@@ -28,7 +28,7 @@ WIS_ALPHAS = np.concatenate(([0.02, 0.05], np.arange(1, 10) / 10.0))
 
 def _clip0(q):
     """MATLAB's ``(q>=0).*q``: negative limits become zero."""
-    return np.where(q >= 0, q, 0.0)
+    return np.maximum(q, 0.0)
 
 
 def _row_quantiles(curves, probs):
@@ -59,22 +59,15 @@ def computeQuantiles(data1, curvesforecasts2, forecastingperiod):
     return quantilesc1, quantilesf1, ALPHAQUANTILES.copy()
 
 
-def _wis_rows(y, curves):
-    """Weighted interval score of each observation ``y[i]`` against row i of ``curves``."""
-    alphas = WIS_ALPHAS
-    K = alphas.size
-    w0 = 0.5
-
-    Lt = _clip0(_row_quantiles(curves, alphas / 2))
-    Ut = _clip0(_row_quantiles(curves, 1 - alphas / 2))
-    m = _row_quantiles(curves, [0.5])[:, 0]
-
-    y = np.asarray(y, dtype=float).ravel()
-    yc = y[:, None]
-    IS = (Ut - Lt) + (2 / alphas) * (Lt - yc) * (yc < Lt) + (2 / alphas) * (yc - Ut) * (yc > Ut)
-    sum1 = np.sum((alphas / 2) * IS, axis=1)
-
-    return (1 / (K + 0.5)) * (w0 * np.abs(y - m) + sum1)
+def wis_from_quantiles(quantiles, observed, levels=ALPHAQUANTILES):
+    """Per-target WIS from the 23 issued quantiles, using twice the mean quantile loss."""
+    q = np.asarray(quantiles, dtype=float)
+    y = np.asarray(observed, dtype=float).reshape(-1, 1)
+    levels = np.asarray(levels, dtype=float).reshape(-1)
+    if levels.size != 23 or q.shape != (y.size, levels.size):
+        raise ValueError("Expected one row of 23 quantiles per observation.")
+    error = y - q
+    return 2 * np.mean((levels - (error < 0)) * error, axis=1)
 
 
 def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
@@ -97,29 +90,20 @@ def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
     tf2 = np.asarray(data1).shape[0]
     forecastingperiod = int(forecastingperiod)
 
-    datac = datalatest[:tf2, 1]
+    if datalatest.shape[0] < tf2 + forecastingperiod:
+        warnings.warn("forecasting period is too long to evaluate with available data")
+        qc, _, levels = computeQuantiles(data1, curves, 0)
+        return (float(np.mean(wis_from_quantiles(qc, datalatest[:tf2, 1]))),
+                np.empty((0, 2)), qc, np.zeros((forecastingperiod, len(levels))))
 
-    WISC = float(np.mean(_wis_rows(datac, curves[:tf2, :])))
-    quantilesc1 = _clip0(_row_quantiles(curves[:tf2, :], ALPHAQUANTILES))
-
+    quantilesc1, quantilesf1, _ = computeQuantiles(data1, curves, forecastingperiod)
+    WISC = float(np.mean(wis_from_quantiles(quantilesc1, datalatest[:tf2, 1])))
     WISFS = np.zeros((0, 2))
-    quantilesf1 = np.zeros((max(forecastingperiod, 0), ALPHAQUANTILES.size))
-
     if forecastingperiod > 0:
-
-        # Forecasting period
-        if datalatest.shape[0] < tf2 + forecastingperiod:
-            warnings.warn("forecasting period is too long to evaluate with available data")
-            return WISC, WISFS, quantilesc1, quantilesf1
-
-        dataf = datalatest[tf2 : tf2 + forecastingperiod, 1]
-        WISF = _wis_rows(dataf, curves[tf2 : tf2 + forecastingperiod, :])
-
-        horizons = np.arange(1, forecastingperiod + 1)
-        WISFS = np.column_stack([horizons, np.cumsum(WISF) / horizons])
-
-        quantilesf1 = _clip0(_row_quantiles(curves[tf2 : tf2 + forecastingperiod, :], ALPHAQUANTILES))
-
+        observed = datalatest[tf2:tf2 + forecastingperiod, 1]
+        at_lead = wis_from_quantiles(quantilesf1, observed)
+        leads = np.arange(1, forecastingperiod + 1)
+        WISFS = np.column_stack((leads, np.cumsum(at_lead) / leads))
     return WISC, WISFS, quantilesc1, quantilesf1
 
 
@@ -476,12 +460,15 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
     if h < 1 or datalatest.shape[0] < tf2 + h:
         return scores, None
 
-    yc = datalatest[:tf2, 1]  # observations of the calibration window
+    calibration = np.asarray(data1)
+    yc = calibration[:, 1] if calibration.ndim == 2 and calibration.shape[1] >= 2 else datalatest[:tf2, 1]
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         perf = computeforecastperformance(data1, datalatest, c1, c2, h)
-        _, WISFS, _, _ = computeWIS(data1, datalatest, c2, h)
+        _, WISFS, _, issued = computeWIS(data1, datalatest, c2, h)
+        truth = datalatest[tf2:tf2 + h, 1]
+        wis_step = wis_from_quantiles(issued, truth)
     MSEFS, MAEFS, PIFS = perf[6], perf[7], perf[8]
 
     baseline = baselineForecast(yc, h, baselineWindow)
@@ -496,11 +483,14 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
     perfB = computeforecastperformance(data1, datalatest, base1, base2, h)
     MSEFS_base, MAEFS_base, PIFS_base = perfB[6], perfB[7], perfB[8].copy()
     if hasInterval:
-        _, WISFS_base, _, _ = computeWIS(data1, datalatest, base2, h)
+        _, WISFS_base, _, issued_base = computeWIS(data1, datalatest, base2, h)
+        wis_step_base = wis_from_quantiles(issued_base, datalatest[tf2:tf2 + h, 1])
     else:
         # too few past errors for an interval: point scores only
         WISFS_base = np.column_stack([np.arange(1, h + 1), np.full(h, np.nan)])
         PIFS_base[:, 1] = np.nan
+        wis_step_base = np.full(h, np.nan)
+        issued_base = np.full((h, len(ALPHAQUANTILES)), np.nan)
         warn(
             "GrowthPredict:BaselineWithoutInterval",
             "The calibration window is too short to give the flat baseline an interval "
@@ -510,18 +500,23 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
 
     horizons = np.arange(1, h + 1, dtype=float)
 
-    def block(model, MAE, MSE, PI, WIS):
+    def block(model, MAE, MSE, PI, WIS, wis_at_lead, point, quantiles):
+        lower, upper = quantiles[:, 1], quantiles[:, 21]
+        valid = np.isfinite(truth) & np.isfinite(lower) & np.isfinite(upper)
+        covered = np.where(valid, 100.0 * ((truth >= lower) & (truth <= upper)), np.nan)
         with np.errstate(divide="ignore", invalid="ignore"):
             relative = np.where(WISFS_base[:, 1] > 0, WIS / WISFS_base[:, 1], np.nan)
         return np.column_stack([
             np.full(h, float(model)), horizons, MAE, MSE, PI, WIS, WISFS_base[:, 1], relative,
-            np.maximum(scoresAtStep(MAE), 0), 100 * np.round(scoresAtStep(PI) / 100),
-            np.maximum(scoresAtStep(WIS), 0),
+            np.abs(truth - point), covered,
+            wis_at_lead,
         ])  # fmt: skip
 
     scores = np.vstack([
-        block(0, MAEFS_base[:, 1], MSEFS_base[:, 1], PIFS_base[:, 1], WISFS_base[:, 1]),
-        block(1, MAEFS[:, 1], MSEFS[:, 1], PIFS[:, 1], WISFS[:, 1]),
+        block(0, MAEFS_base[:, 1], MSEFS_base[:, 1], PIFS_base[:, 1], WISFS_base[:, 1],
+              wis_step_base, baseline.point, issued_base),
+        block(1, MAEFS[:, 1], MSEFS[:, 1], PIFS[:, 1], WISFS[:, 1],
+              wis_step, np.median(c1[tf2:tf2+h], axis=1), issued),
     ])  # fmt: skip
 
     return scores, baseline

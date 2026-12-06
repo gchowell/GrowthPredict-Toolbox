@@ -203,3 +203,13 @@ def test_summary_edge_cases():
     summary, _ = gp.forecastSummaryByHorizon(scores, 1)
     model = summary[summary[:, 0] == 1][0]
     assert model[9] == 0.5 and np.isnan(model[6])
+
+
+def test_baseline_uses_only_the_origin_vintage(mpox, curves):
+    cal = mpox[:20].copy()
+    revised = mpox.copy()
+    revised[:20, 1] += 100
+    _, base = gp.forecastScoresByHorizon(cal, revised, curves[0], curves[1], 4, 7)
+    expected = gp.baselineForecast(cal[:, 1], 4, 7)
+    np.testing.assert_array_equal(base.samples, expected.samples)
+    np.testing.assert_array_equal(base.point, expected.point)

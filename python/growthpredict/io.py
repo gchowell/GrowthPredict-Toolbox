@@ -247,10 +247,11 @@ def write_diagnostics_table(names, tstart1, tend1, s):
 
 def write_aicc_table(names, tstart1, tend1, AICcs):
     """``AICcs-rollingwindow`` CSV file."""
+    rows = np.atleast_2d(AICcs)
     writetable(
         names.rolling_csv("AICcs-rollingwindow", tstart1, tend1),
-        AICcs,
-        ["time", "AICc", "AICc part1", "AICc part2", "numparams"],
+        np.column_stack((rows, rows[:, 2:4])),
+        ["time", "AICc", "AICc part1", "AICc part2", "numparams", "neg2_log_likelihood", "complexity_penalty"],
     )
 
 
@@ -278,13 +279,17 @@ def write_performance_forecasting(names, tstart1, tend1, forecastingperiod, s):
     )
 
 
-def write_performance_by_horizon(names, tstart1, tend1, scoresByHorizon, summaryByHorizon):
+def write_performance_by_horizon(names, tstart1, tend1, scoresByHorizon, summaryByHorizon, baseline_window=1):
     """``performance-forecasting-byHorizon`` (one row per window, model and horizon; model 0 is
     the flat baseline) and ``performance-forecasting-summary`` (averages over the windows)."""
     writetable(
         names.rolling_csv("performance-forecasting-byHorizon", tstart1, tend1),
-        scoresByHorizon,
-        ["time"] + list(BYHORIZON_COLUMNS),
+        np.column_stack([scoresByHorizon, np.full(len(scoresByHorizon), baseline_window),
+                         scoresByHorizon[:, 11], scoresByHorizon[:, 6], scoresByHorizon[:, 9],
+                         scoresByHorizon[:, 3], scoresByHorizon[:, 9]**2, scoresByHorizon[:, 4],
+                         scoresByHorizon[:, 10], scoresByHorizon[:, 5]]),
+        ["time"] + list(BYHORIZON_COLUMNS) + ["baseline_window", "WIS_at_lead", "WIS_through_lead",
+            "absolute_error_at_lead", "MAE_through_lead", "squared_error_at_lead", "MSE_through_lead", "coverage95_pct_at_lead", "coverage95_pct_through_lead"],
     )
     writetable(
         names.rolling_csv("performance-forecasting-summary", tstart1, tend1),

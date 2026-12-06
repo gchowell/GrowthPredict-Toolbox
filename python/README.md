@@ -144,7 +144,7 @@ def options_Rt_daily():
 
 The files in `./output` have the names and columns given in the main README. The MAT files are written with `scipy.io.savemat` and hold the variables named there (`P_model1d`, `Phatss_model1`, `fitDiagnostics_model1d`, `forecast_model12`, `timevect2`, `dist1_boot`, `poissonFallback` and the others used by the plotting functions), not the whole workspace. Read one in Python with `gp.io.load_mat(path)`.
 
-`Run_Forecasting_GrowthModels` also writes the forecast scores of the model and of the flat baseline at every horizon (`performance-forecasting-byHorizon-*.csv`) and their summary over the windows (`performance-forecasting-summary-*.csv`), described in the main README under "Scores at each horizon and the baseline". With `return_scores=True` it returns the two tables after its two usual outputs, like the third and fourth outputs of the MATLAB function. The averaging window of the baseline is set with `fitopts_pass={'baselineWindow': 7}`.
+`Run_Forecasting_GrowthModels` also writes the forecast scores of the model and of the flat baseline at every horizon (`performance-forecasting-byHorizon-*.csv`) and their summary over the windows (`performance-forecasting-summary-*.csv`), described in the main README under "Scores at each horizon and the baseline". With `return_scores=True` it returns the two tables after its two usual outputs, like the third and fourth outputs of the MATLAB function. For daily observations set `options_forecast().replace(baselineWindow=7)`. The optional `fitopts_pass={'baselineWindow': 7}` overrides the dataset setting. The by-horizon score CSV records the effective window in `baseline_window`.
 
 ```python
 gp.rng(1)

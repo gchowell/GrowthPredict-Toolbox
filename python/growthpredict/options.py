@@ -4,7 +4,8 @@ Python port of ``options_fit.m``, ``options_forecast.m`` and their bundled
 variants.
 
 In MATLAB an options file is a function that returns twelve (fit) or fourteen
-(forecast) values and sets the global ``method1``. Here an options function
+(forecast) values and sets the global ``method1``. A forecast options file may
+return a fifteenth value for the baseline window. Here an options function
 takes no input and returns an :class:`Options` object that holds the same
 settings, ``method1`` included. Pass the function (or an ``Options`` object)
 as the options argument of a runner or plotting function::
@@ -127,6 +128,7 @@ class Options:
     windowsize1: int = 20
     tstart1: int = 1
     tend1: int = 1
+    baselineWindow: int = 1
 
     def __post_init__(self):
         if self.method1 in (1, 3, 4, 5):

@@ -194,7 +194,7 @@ Forecast scores at horizon `h` summarize **all of the first `h` held-out observa
 
 A score over the first `h` steps averages an error one step ahead with an error `h` steps ahead, and a score by itself does not say whether the model is worth using. The forecast runner therefore also writes two files that separate the steps and compare the model with a forecast that needs no model.
 
-The **flat baseline** repeats the last observation of the calibration window at every horizon. Its interval at horizon `h` comes from the errors the same rule made `h` steps ahead earlier in the window, taken with both signs so that the median stays at the point forecast. It is scored with the same functions, on the same held-out observations. To average the last seven observations instead (daily data with a weekly reporting cycle), pass `struct('baselineWindow', 7)` as the last argument of the runner. [Baseline](forecasting_growthmodels%20code/baselineForecast.m) · [Scores by horizon](forecasting_growthmodels%20code/forecastScoresByHorizon.m) · [Summary over windows](forecasting_growthmodels%20code/forecastSummaryByHorizon.m)
+The flat baseline repeats the last observation for weekly or annual targets, and the trailing seven-observation mean for daily counts. The bundled weekly mpox and cholera series use 1. Set `baselineWindow=7` in a copy of `options_forecast.m` for daily data. The by-horizon CSV records the effective `baseline_window`. Older unit-indexed options default to 1. Its interval at horizon `h` comes from the errors the same rule made `h` steps ahead earlier in the window, taken with both signs so that the median stays at the point forecast. It is scored with the same functions, on the same held-out observations. To override the options file for one run, pass `struct('baselineWindow', 7)` as the last argument of the runner. [Baseline](forecasting_growthmodels%20code/baselineForecast.m) · [Scores by horizon](forecasting_growthmodels%20code/forecastScoresByHorizon.m) · [Summary over windows](forecasting_growthmodels%20code/forecastSummaryByHorizon.m)
 
 ```matlab
 rng(1, 'twister');
@@ -209,6 +209,12 @@ rng(1, 'twister');
 A relative WIS below 1 means the model scored better than the baseline. The ratio of means weighs windows with large counts more, because the scores grow with the counts; the geometric mean and the share of windows weigh every window the same. Coverage at a single step is the share of windows whose interval held the observation, so it needs many windows to mean anything: with six windows it moves in steps of 17 points. Rolling windows overlap and their scores are not independent, so a difference seen on a handful of windows is weak evidence. With a short calibration window the baseline can have fewer than five past errors; it then has no interval, its WIS and coverage are `NaN`, and only MAE is compared.
 
 ## Outputs and diagnostics
+
+Forecast trajectory CSVs include `predictive_median` (the issued 0.50 quantile after observation noise), `model_median` (before observation noise), and `point_forecast` (the value used for MAE, MSE and RMSE). The numeric flag `point_score_uses_model_median` is 1 for the model median and 0 for the predictive median. This toolbox uses the median of the noise-free trajectories. To reproduce MAE and MSE through lead *h*, take the mean absolute and mean squared differences between `data` and `point_forecast` over forecast rows 1 through *h* after calibration.
+
+In the single-origin score table, `WIS_at_lead` scores the target at lead *h*. `WIS_through_lead` averages target scores from lead 1 through *h* for the same model and origin. Both use the 23 issued quantiles, including the median, after negative quantiles are set to zero. The table also reports absolute and squared error and 95% interval coverage for each target alongside their running means. Coverage is expressed as a percentage in the explicitly labeled columns.
+
+Run the median regression with `testPointForecastMedians` in the MATLAB code directory. Run the WIS regression with `testIssuedWIS` in the MATLAB code directory or `python -m pytest tests/test_issued_wis.py` in the Python directory.
 
 The runners write results to `output/`. In rolling summaries, `time` is the one-based window-start row. In trajectory files it is the input time label. The second MATLAB output of either runner contains the bootstrap model trajectories for the **last** window processed. The per-window MAT files retain the other windows.
 
@@ -305,3 +311,7 @@ Chowell, G., Bleichrodt, A., Dahal, S., et al. (2024). GrowthPredict: A toolbox 
 Related methods include Chowell (2017) on fitting dynamic models with quantified uncertainty and Bürger, Chowell and Lara-Díaz (2019) on comparing phenomenological growth models. [Uncertainty primer](https://doi.org/10.1016/j.idm.2017.08.001) · [Growth-model comparison](https://doi.org/10.3934/mbe.2019212)
 
 GrowthPredict is distributed under the GNU General Public License v3.0 only. [License](LICENSE)
+
+## Interpreting AICc exports
+
+The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. Their sum is AICc. The penalty is 2k + 2k(k+1)/(n_eff−k−1), where k counts estimated quantities and n_eff counts informative observations. Compare fits on the same response, observation rows and initial-condition convention. The named columns equal the original first and second components, respectively.

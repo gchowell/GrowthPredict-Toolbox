@@ -213,7 +213,7 @@ def _run(
     # 1 = the last observation. It travels with the optional settings but is not an optimizer setting.
     baselineWindow = fitopts.pop("baselineWindow", None)
     if baselineWindow is None or np.size(baselineWindow) == 0:
-        baselineWindow = 1
+        baselineWindow = opts.baselineWindow
     if not (isinstance(baselineWindow, (int, float, np.integer, np.floating)) and not isinstance(baselineWindow, bool)
             and np.isfinite(baselineWindow) and baselineWindow >= 1 and baselineWindow == int(baselineWindow)):  # fmt: skip
         raise GrowthPredictError(
@@ -545,7 +545,7 @@ def _run(
             # Scores of every horizon, next to those of the flat baseline (model 0), which
             # is built from the observations of this window and scored on the same targets.
             scoresByHorizon_model1, _ = forecastScoresByHorizon(
-                data1, datalatest, forecast_model1, forecast_model12, forecastingperiod, baselineWindow
+                data[t_window, :2], datalatest, forecast_model1, forecast_model12, forecastingperiod, baselineWindow
             )
             if scoresByHorizon_model1.shape[0] > 0:
                 acc["scoresByHorizon"].append(
@@ -770,7 +770,7 @@ def _run(
         gpio.write_performance_forecasting(names, tstart1, tend1, forecastingperiod, summary)
 
     if forecast_mode and getperformance and forecastingperiod > 0 and scoresByHorizon.shape[0] > 0:
-        gpio.write_performance_by_horizon(names, tstart1, tend1, scoresByHorizon, summaryByHorizon)
+        gpio.write_performance_by_horizon(names, tstart1, tend1, scoresByHorizon, summaryByHorizon, min(baselineWindow, windowsize1))
 
     if verbose:
         print_options_summary(

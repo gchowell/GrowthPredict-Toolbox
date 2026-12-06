@@ -106,7 +106,8 @@ def test_quick_start_estimates(quick):
     np.testing.assert_allclose(part1, 19 * math.log(sse / 19) + 19 * math.log(2 * math.pi) + 19, rtol=1e-3)
     assert math.isclose(part2, 8 + 40 / 14) and math.isclose(AICc, part1 + part2)
     _, aicc_csv = table(out, "AICcs-rollingwindow-%s-tstart-1-tend-1-calibrationperiod-20-horizon-4-Mpox-cases.csv" % QUICK)
-    np.testing.assert_allclose(aicc_csv, quick["AICcs"], rtol=1e-12)
+    np.testing.assert_allclose(aicc_csv[:, :5], quick["AICcs"], rtol=1e-12)
+    np.testing.assert_allclose(aicc_csv[:, 5:], quick["AICcs"][:, 2:4])
 
     names, perf = table(out, "performance-forecasting-%s-tstart-1-tend-1-calibrationperiod-20-horizon-4-Mpox-cases.csv" % QUICK)
     assert names == ["time", "Horizon", "MAE", "MSE", "Coverage 95%PI", "WIS"]
@@ -152,8 +153,18 @@ def test_plot_forecast_and_trajectory_table(quick):
 
     # README: 'Open the trajectory file to see the forecasts beside the four held-out counts (669, 546, 404 and 329)'
     names, traj = table(out, "Forecast-%s-tstart-1-calibrationperiod-20-horizon-4-Mpox-cases.csv" % QUICK)
-    assert names == ["time", "data", "median", "LB", "UB"]
-    assert traj.shape == (24, 5)
+    assert names == ["time", "data", "median", "LB", "UB",
+                     "predictive_median", "model_median", "point_forecast", "point_score_uses_model_median"]
+    assert traj.shape == (24, 9)
+    np.testing.assert_allclose(traj[:, 6], np.median(forecast_model1, axis=1))
+    np.testing.assert_allclose(traj[:, 5], np.maximum(traj[:, 2],0))
+    np.testing.assert_array_equal(traj[:, 7], traj[:, 6])
+    assert np.all(traj[:, 8] == 1) and np.any(abs(traj[-4:, 5]-traj[-4:, 6]) > 1e-6)
+    score_names, scores = table(out, "performance-forecasting-byHorizon-%s-tstart-1-tend-1-calibrationperiod-20-horizon-4-Mpox-cases.csv" % QUICK)
+    scores = scores[scores[:, score_names.index("model")] == 1]
+    error = traj[-4:, 1]-traj[-4:, 7]
+    np.testing.assert_allclose(scores[:, score_names.index("MAE")], np.cumsum(abs(error))/np.arange(1,5))
+    np.testing.assert_allclose(scores[:, score_names.index("MSE")], np.cumsum(error**2)/np.arange(1,5))
     assert traj[-4:, 0].tolist() == [20, 21, 22, 23]
     assert traj[-4:, 1].tolist() == [669, 546, 404, 329]
     assert np.all(traj[:, 3] <= traj[:, 2]) and np.all(traj[:, 2] <= traj[:, 4]) and np.all(traj[:, 3] >= 0)
@@ -301,7 +312,7 @@ def test_rolling_forecasts(rolling):
     np.testing.assert_allclose(params[0, 1], 1.7302, rtol=0.02)
 
     for prefix, ncol in (("MCSES-rollingwindow", 6), ("SCIS-rollingwindow", 6), ("diagnostics-rollingwindow", 37),
-                         ("performance-calibration", 6), ("performance-forecasting", 6), ("AICcs-rollingwindow", 5)):  # fmt: skip
+                         ("performance-calibration", 6), ("performance-forecasting", 6), ("AICcs-rollingwindow", 7)):  # fmt: skip
         _, t = table(out, "%s-%s-%s" % (prefix, QUICK, tail))
         assert t.shape == (3, ncol), prefix
         assert t[:, 0].tolist() == [1, 2, 3], prefix
@@ -318,7 +329,7 @@ def test_rolling_forecasts(rolling):
 
     for i, first in ((1, 0), (2, 1), (3, 2)):
         _, traj = table(out, "Forecast-%s-tstart-%d-calibrationperiod-20-horizon-4-Mpox-cases.csv" % (QUICK, i))
-        assert traj.shape == (24, 5) and traj[0, 0] == first and traj[-1, 0] == first + 23
+        assert traj.shape == (24, 9) and traj[0, 0] == first and traj[-1, 0] == first + 23
 
     # the plotting function rewrites the rolling tables from the saved results
     _, params2 = table(out, "parameters-rollingwindow-%s-%s" % (QUICK, tail))
@@ -333,8 +344,13 @@ def test_rolling_scores_by_horizon_and_baseline(rolling, mpox):
     levels = gp.metrics.ALPHAQUANTILES
 
     names, byh = table(out, "performance-forecasting-byHorizon-%s-%s" % (QUICK, tail))
-    assert names == ["time"] + list(gp.metrics.BYHORIZON_COLUMNS)
-    assert byh.shape == (24, 12)  # 3 windows x (baseline, model) x 4 horizons
+    assert names == ["time"] + list(gp.metrics.BYHORIZON_COLUMNS) + ["baseline_window", "WIS_at_lead", "WIS_through_lead",
+        "absolute_error_at_lead", "MAE_through_lead", "squared_error_at_lead", "MSE_through_lead", "coverage95_pct_at_lead", "coverage95_pct_through_lead"]
+    assert byh.shape == (24, 21)  # 3 windows x (baseline, model) x 4 horizons
+    np.testing.assert_array_equal(byh[:, 12], 1)  # weekly mpox counts
+    np.testing.assert_allclose(byh[:, 13], byh[:, 11])
+    np.testing.assert_allclose(byh[:, 14], byh[:, 6])
+    byh = byh[:, :12]
     np.testing.assert_allclose(byh, rolling["scores"], rtol=1e-12, atol=1e-12)
     col = {name: k for k, name in enumerate(names)}
 
@@ -561,7 +577,7 @@ def test_forecast_beyond_the_data(tmp_path):
     run_quiet(gp.plotForecast_GrowthModels, None, None, None, None, opts, output_dir=out)
     assert plt.get_fignums() == [101]  # no performance figure
     names, traj = table(out, "Forecast-flag1-5-fixI0-0-method-0-dist-0-tstart-1-calibrationperiod-12-horizon-11-HIV-cases.csv")
-    assert traj.shape == (23, 5)
+    assert traj.shape == (23, 9)
     assert np.all(np.isfinite(traj[:16, :2])) and np.all(np.isnan(traj[16:, :2]))  # no time label or count beyond the data
     assert np.all(np.isfinite(traj[:, 2:]))
 
@@ -779,7 +795,7 @@ def test_last_window_start_beyond_the_series_forecast(tmp_path):
     assert AICcs[:, 0].tolist() == [12, 13] and fc.shape == (23, 3) and param_R.shape == (2, 5)
     assert len(plt.figure(300).get_axes()) == 5
     _, traj = table(out, "Forecast-flag1-1-fixI0-1-method-0-dist-0-tstart-13-calibrationperiod-20-horizon-3-Mpox-cases.csv")
-    assert traj.shape == (23, 5) and np.all(np.isnan(traj[20:, :2])) and np.all(np.isfinite(traj[:20, :2]))
+    assert traj.shape == (23, 9) and np.all(np.isnan(traj[20:, :2])) and np.all(np.isfinite(traj[:20, :2]))
 
 
 def test_nothing_to_plot_when_the_first_window_does_not_fit(tmp_path):
