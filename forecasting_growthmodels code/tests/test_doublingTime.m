@@ -6,8 +6,8 @@ function tests = test_doublingTime
 %       table(results)
 %
 %   Reference values marked 'Python' come from an independent Python
-%   re-implementation of getDoublingTimeCurve.m. Times are found on a grid of
-%   0.01, so they are compared with a tolerance of one grid step.
+%   re-implementation using a 0.01 grid. These historical values are compared
+%   with one grid step of tolerance. Exact crossings are tested in testGrowthForecastRevisions.
 
 tests = functiontests(localfunctions);
 

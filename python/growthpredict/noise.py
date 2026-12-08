@@ -12,7 +12,7 @@ from .errors import GrowthPredictError
 from .utils import Struct, get_rng
 
 
-def AddErrorStructure(yi, M, dist1, factor1, d, rng=None):
+def AddErrorStructure(yi, M, dist1, factor1, d, rng=None, *, fixI0=1):
     """Draw M noisy incidence curves around a model curve.
 
     Port of ``AddErrorStructure.m``.
@@ -34,11 +34,14 @@ def AddErrorStructure(yi, M, dist1, factor1, d, rng=None):
         Noise parameters (see ``dist1``).
     rng : numpy.random.Generator, optional
         Random stream; default is the toolbox stream (:func:`growthpredict.rng`).
+    fixI0 : 0 or 1
+        Keep the first observation at its fitted value when fixed (default).
+        When estimating the initial state, draw it with the same noise law as later rows.
 
     Returns
     -------
     curves : ndarray, len(yi)-by-M
-        The first point of every realization is ``yi[0]``.
+        Each column contains one realization of interval incidence.
 
     Notes
     -----
@@ -57,12 +60,15 @@ def AddErrorStructure(yi, M, dist1, factor1, d, rng=None):
     if n == 0:
         return curves
 
-    curves[0, :] = yi[0]
+    first_draw = 1 if fixI0 else 0
+    if fixI0:
+        curves[0, :] = yi[0]
 
-    if n > 1:
-        signed = np.diff(yi)[:, None]  # normal case uses the signed increment
-        means = np.abs(np.diff(yi))  # model mean of observations 2..n
-        size = (n - 1, M)
+    if n > first_draw:
+        increments = np.diff(yi, prepend=0.0)[first_draw:]
+        signed = increments[:, None]  # normal case uses the signed increment
+        means = np.abs(increments)
+        size = (increments.size, M)
 
         with np.errstate(all="ignore"):
 
@@ -94,7 +100,7 @@ def AddErrorStructure(yi, M, dist1, factor1, d, rng=None):
                     "dist1 = %g is not supported; use 0 to 5." % dist1,
                 )
 
-        curves[1:, :] = draws
+        curves[first_draw:, :] = draws
 
     if np.any(~np.isfinite(curves)):
         raise GrowthPredictError(

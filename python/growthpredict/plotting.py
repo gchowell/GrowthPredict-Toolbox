@@ -502,18 +502,16 @@ def _rolling_summary(W):
     return out
 
 
-def _forecast_table(W, windowsize1, forecastingperiod):
+def _forecast_table(W):
     """Calibration and forecast rows with prediction limits and the point forecast used for scoring."""
     median1, LB1, UB1, _ = _prediction_limits(W.forecast_model12)
-    n = windowsize1 + forecastingperiod
-    time = np.full(n, np.nan)
-    obs = np.full(n, np.nan)
-    m = min(n, W.data_all.size)
-    time[:m] = W.timevect_all[:m]
+    time = W.timevect2
+    obs = np.full(time.size, np.nan)
+    m = min(time.size, W.data_all.size)
     obs[:m] = W.data_all[:m]
     model_median = np.median(W.forecast_model1, axis=1)
     return np.column_stack([time, obs, median1, LB1, UB1, np.maximum(median1, 0),
-                            model_median, model_median, np.ones(n)])
+                            model_median, model_median, np.ones(time.size)])
 
 
 def _performance_figure(num, W, fs):
@@ -925,7 +923,7 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
 
         gpio.writetable(
             s.names.window_csv_tstart_last("Forecast", i),
-            _forecast_table(W, s.windowsize1, forecastingperiod),
+            _forecast_table(W),
             ["time", "data", "median", "LB", "UB", "predictive_median", "model_median",
              "point_forecast", "point_score_uses_model_median"],
         )

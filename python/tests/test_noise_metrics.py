@@ -73,11 +73,11 @@ def test_first_point_is_kept_and_shape():
 )
 def test_moments_of_the_noise(dist1, factor1, d, variance):
     M = 40000
-    curves = AddErrorStructure(CUM, M, dist1, factor1, d, rng=np.random.default_rng(3))
-    draws = curves[1:, :]
-    target = variance(MEANS)
+    draws = AddErrorStructure(CUM, M, dist1, factor1, d, rng=np.random.default_rng(3), fixI0=0)
+    means = np.r_[CUM[0], MEANS]
+    target = variance(means)
     se_mean = np.sqrt(target / M)
-    assert np.all(np.abs(draws.mean(axis=1) - MEANS) < 5 * se_mean)
+    assert np.all(np.abs(draws.mean(axis=1) - means) < 5 * se_mean)
     np.testing.assert_allclose(draws.var(axis=1, ddof=1), target, rtol=0.08)
 
 

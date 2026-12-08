@@ -578,7 +578,8 @@ def test_forecast_beyond_the_data(tmp_path):
     assert plt.get_fignums() == [101]  # no performance figure
     names, traj = table(out, "Forecast-flag1-5-fixI0-0-method-0-dist-0-tstart-1-calibrationperiod-12-horizon-11-HIV-cases.csv")
     assert traj.shape == (23, 9)
-    assert np.all(np.isfinite(traj[:16, :2])) and np.all(np.isnan(traj[16:, :2]))  # no time label or count beyond the data
+    np.testing.assert_array_equal(traj[:, 0], np.arange(23))
+    assert np.all(np.isfinite(traj[:16, 1])) and np.all(np.isnan(traj[16:, 1]))
     assert np.all(np.isfinite(traj[:, 2:]))
 
 
@@ -795,7 +796,9 @@ def test_last_window_start_beyond_the_series_forecast(tmp_path):
     assert AICcs[:, 0].tolist() == [12, 13] and fc.shape == (23, 3) and param_R.shape == (2, 5)
     assert len(plt.figure(300).get_axes()) == 5
     _, traj = table(out, "Forecast-flag1-1-fixI0-1-method-0-dist-0-tstart-13-calibrationperiod-20-horizon-3-Mpox-cases.csv")
-    assert traj.shape == (23, 9) and np.all(np.isnan(traj[20:, :2])) and np.all(np.isfinite(traj[:20, :2]))
+    assert traj.shape == (23, 9)
+    np.testing.assert_array_equal(traj[:, 0], np.arange(12, 35))
+    assert np.all(np.isnan(traj[20:, 1])) and np.all(np.isfinite(traj[:20, 1]))
 
 
 def test_nothing_to_plot_when_the_first_window_does_not_fit(tmp_path):
@@ -845,3 +848,40 @@ def test_histogram_of_values_equal_up_to_rounding():
     assert [sum(p.get_height() for p in ax.patches) for ax in hist_axes] == [B, B, B, B]  # every value is counted
     lo, hi = hist_axes[3].get_xlim()
     assert lo < 1e9 < hi and median1.shape == (n,)
+
+def test_estimated_initial_poisson_mean(tmp_path):
+    counts = np.r_[20, np.zeros(11)]
+    np.savetxt(tmp_path / "poisson.txt", np.c_[np.arange(counts.size), counts])
+    rate = 0.002
+    opts = gp.options_fit().replace(cadfilename1="poisson", flag1=gp.EXP, model_name1="EXP",
+                                    fixI0=0, method1=1, dist1=1, B=35, numstartpoints=2)
+    run_quiet(gp.Run_Fit_GrowthModels, 1, 1, counts.size, opts, {"rBounds": [rate, rate]},
+              input_dir=str(tmp_path), output_dir=str(tmp_path), plot=False, rng=np.random.default_rng(23))
+    w = gpio.load_mat(next(tmp_path.glob("Forecast-growthModel-*.mat")))
+    boot = w.f_model1_sims
+    assert np.var(boot[0]) > 0 and np.all(boot[0] == np.round(boot[0]))
+    # With known r the analytical Poisson MLE is available for every refit.
+    expected = boot.sum(axis=0) / np.exp(rate * (counts.size - 1))
+    np.testing.assert_allclose(w.Phatss_model1[:, 4], expected, atol=0.02)
+    assert np.max(expected) > counts.sum()
+    assert np.ptp(w.forecast_model12[0, :20]) > 0
+
+
+def test_score_forecast_issued_before_truth(tmp_path, mpox):
+    calibration = 20
+    horizon = 4
+    np.savetxt(tmp_path / "issued.txt", mpox[:calibration])
+    truth = tmp_path / "truth.csv"
+    np.savetxt(truth, mpox[calibration:calibration+horizon], delimiter=",", header="time,data", comments="")
+    opts = gp.options_forecast().replace(cadfilename1="issued", getperformance=0, B=4, numstartpoints=3)
+    kw = dict(input_dir=str(tmp_path), output_dir=str(tmp_path))
+    run_quiet(gp.Run_Forecasting_GrowthModels, 1, 1, calibration, horizon, opts, plot=False, **kw)
+    for writer, extra in [(gp.plotForecast_GrowthModels, ()), (gp.plotForecast_ReproductionNumber, (gp.options_Rt,))]:
+        run_quiet(writer, 1, 1, calibration, horizon, opts, *extra, **kw)
+        path = next(tmp_path.glob("Forecast-*.csv"))
+        _, rows = gpio.readtable(path)
+        np.testing.assert_array_equal(rows[:, 0], np.arange(calibration+horizon))
+        assert np.isnan(rows[calibration:, 1]).all()
+        score = gp.benchmark_point_scores(truth, [path], [calibration])
+        assert score["n_targets"] == horizon
+        path.unlink()  # each plotting entry point must independently write the forecast

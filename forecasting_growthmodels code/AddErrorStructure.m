@@ -1,4 +1,4 @@
-function curves=AddErrorStructure(yi,M,dist1,factor1,d)
+function curves=AddErrorStructure(yi,M,dist1,factor1,d,fixI0)
 %ADDERRORSTRUCTURE  Draw M noisy incidence curves around a model curve.
 %
 %   curves = AddErrorStructure(yi, M, dist1, factor1, d)
@@ -12,7 +12,8 @@ function curves=AddErrorStructure(yi,M,dist1,factor1,d)
 %            4 negative binomial, VAR = mean + factor1*mean^2
 %            5 negative binomial, VAR = mean + factor1*mean^d
 %
-%   The first point of every realization is yi(1), as before.
+%   With fixI0 = 1 (default), the first point stays at yi(1). With fixI0 = 0,
+%   the first point is sampled from the same observation law as the later rows.
 %
 %   Revised November 2026 (following QuantDiffForecast): a zero model mean is
 %   replaced by 0.001 for the negative binomial cases (it gave p = 0/0 and NaN
@@ -21,59 +22,69 @@ function curves=AddErrorStructure(yi,M,dist1,factor1,d)
 %   preallocated, and non-finite draws stop with an error instead of entering
 %   the bootstrap data.
 
+if nargin < 6
+    fixI0 = 1;
+end
 yi=yi(:);
 
 n=numel(yi);
 
 curves=zeros(n,M);
 
-means=abs(diff(yi));   % model mean of observations 2..n
+if n == 0
+    return
+end
+increments=diff([0; yi]);
+means=abs(increments);
+firstDraw=1+double(fixI0 ~= 0);
 
 for realization=1:M
 
     yirData=zeros(n,1);
 
-    yirData(1)=yi(1);
+    if fixI0
+        yirData(1)=yi(1);
+    end
 
     switch dist1
 
         case 0  % normal
 
-            for t=2:n
-                yirData(t,1)=normrnd(yi(t)-yi(t-1),factor1);
+            for t=firstDraw:n
+                yirData(t,1)=normrnd(increments(t),factor1);
             end
 
         case 1  % Poisson
 
-            for t=2:n
-                yirData(t,1)=poissrnd(means(t-1),1,1);
+            for t=firstDraw:n
+                yirData(t,1)=poissrnd(means(t),1,1);
             end
 
         case 2  % negative binomial, VAR = factor1*mean
 
-            for t=2:n
-                mean1=max(means(t-1),0.001);
+            for t=firstDraw:n
+                mean1=max(means(t),0.001);
                 yirData(t,1)=localNegBin(mean1,mean1*factor1);
             end
 
         case 3  % negative binomial, VAR = mean + alpha*mean
 
-            for t=2:n
-                mean1=max(means(t-1),0.001);
+            for t=firstDraw:n
+                mean1=max(means(t),0.001);
                 yirData(t,1)=localNegBin(mean1,mean1+mean1*factor1);
             end
 
         case 4  % negative binomial, VAR = mean + alpha*mean^2
 
-            for t=2:n
-                mean1=max(means(t-1),0.001);
+            for t=firstDraw:n
+                mean1=max(means(t),0.001);
                 yirData(t,1)=localNegBin(mean1,mean1+factor1*mean1^2);
             end
 
         case 5  % negative binomial, VAR = mean + alpha*mean^d
 
-            for t=2:n
-                mean1=max(means(t-1),0.001);
+            for t=firstDraw:n
+                mean1=max(means(t),0.001);
                 yirData(t,1)=localNegBin(mean1,mean1+factor1*mean1^d);
             end
 

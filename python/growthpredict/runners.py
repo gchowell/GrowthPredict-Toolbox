@@ -471,7 +471,7 @@ def _run(
 
         for j in range(M):
 
-            f_model1_sim = AddErrorStructure(cumfit, 1, dist1_boot, factor1, d, rng=rng)[:, 0]
+            f_model1_sim = AddErrorStructure(cumfit, 1, dist1_boot, factor1, d, rng=rng, fixI0=fixI0)[:, 0]
 
             f_model1_sims[:, j] = f_model1_sim
 
@@ -497,12 +497,14 @@ def _run(
 
             if method1 == 0:
 
-                noisy = AddErrorStructure(np.cumsum(forecastcurve_model1), 20, dist1_boot, factor1, 0, rng=rng)
+                noisy = AddErrorStructure(
+                    np.cumsum(forecastcurve_model1), 20, dist1_boot, factor1, 0, rng=rng, fixI0=fixI0
+                )
 
             else:
 
                 noisy = AddErrorStructure(
-                    np.cumsum(forecastcurve_model1), 20, dist1_boot, P_model1[-2], P_model1[-1], rng=rng
+                    np.cumsum(forecastcurve_model1), 20, dist1_boot, P_model1[-2], P_model1[-1], rng=rng, fixI0=fixI0
                 )
 
             forecast_model12[:, 20 * j : 20 * (j + 1)] = noisy

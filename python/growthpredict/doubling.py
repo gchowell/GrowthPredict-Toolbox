@@ -36,7 +36,7 @@ def getDoublingTimeCurve(curve, DT, print1=0, priorCumulative=None):
     C0data : float or None
         Cumulative count at the first point (None for a curve of one point).
     curve : ndarray
-        Cumulative curve at the time points, ``[time, count]``.
+        Cumulative curve sampled at unit-spaced output times, ``[time, count]``.
     doublingtimes : ndarray
         Time taken by each successive doubling; empty when the count does not
         double within the curve.
@@ -46,8 +46,6 @@ def getDoublingTimeCurve(curve, DT, print1=0, priorCumulative=None):
     a window taken from the middle of an epidemic shows short 'doublings' of
     its own running total, even when incidence is falling.
     """
-    dt1 = 0.01
-
     if priorCumulative is None or np.size(priorCumulative) == 0:
         priorCumulative = 0
 
@@ -70,69 +68,35 @@ def getDoublingTimeCurve(curve, DT, print1=0, priorCumulative=None):
 
     cumulative1 = priorCumulative + np.cumsum(curve)
 
-    cum1 = cumulative1[-1]
-
     C0data = float(cumulative1[0])
+    # Keep the unit-spaced cumulative curve used by existing callers.
+    sample_times = _colon(tb[0], 1.0, tb[-1])
+    curveOut = np.column_stack([sample_times, np.interp(sample_times, tb, cumulative1)])
 
-    XX = _colon(tb[0], dt1, tb[-1])
+    rows = [(tb[0], C0data)]
+    target = 2 * C0data
+    for _ in range(30):
+        if target <= 0 or target > cumulative1[-1]:
+            break
+        right = np.searchsorted(cumulative1, target, side="left")
+        left = right - 1
+        fraction = (target - cumulative1[left]) / (cumulative1[right] - cumulative1[left])
+        rows.append((tb[left] + fraction * (tb[right] - tb[left]), target))
+        target *= 2
 
-    cumulative1 = np.interp(XX, tb, cumulative1)
-
-    index1 = cumulative1 <= cum1
-
-    XX = XX[index1]
-
-    cumulative1 = cumulative1[index1]
-
-    step = int(round(1.0 / dt1))
-    curveOut = np.column_stack([XX, cumulative1])[::step, :]
+    tds = np.asarray(rows)
+    doublingtimes = np.diff(tds[:, 0])
 
     if print1:
         import matplotlib.pyplot as plt
 
         plt.subplot(1, 2, 1)
-        plt.plot(XX, cumulative1, "-")
+        plt.plot(tb, cumulative1, "-")
         plt.xlabel("Time", fontsize=16)
         plt.ylabel("Cumulative cases", fontsize=16)
-
-    x = cumulative1
-    timevect = XX
-
-    C0 = x[0]
-
-    rows = [(0.0, float(C0))]
-
-    for _ in range(25):
-
-        C0i1 = 2 * C0
-
-        hits = np.flatnonzero(x <= C0i1)
-
-        if hits.size:
-            rows.append((float(timevect[hits[-1]]), float(x[hits[-1]])))
-
-        C0 = C0i1
-
-    tds = np.unique(np.array(rows, dtype=float), axis=0)  # unique(tds,'rows'): sorted rows
-
-    tds = tds[:-1, :]
-
-    if print1:
-        import matplotlib.pyplot as plt
-
         plt.subplot(1, 2, 2)
-        if tds.shape[0] > 0:
-            plt.plot(tds[:, 1], np.concatenate(([tds[0, 0]], np.diff(tds[:, 0]))), "ro--")
+        plt.plot(tds[:, 1], np.r_[0.0, doublingtimes], "ro--")
         plt.ylabel("Doubling time", fontsize=16)
         plt.xlabel("Doubling cumulative incidence", fontsize=16)
-
-    if tds.shape[0] <= 1:
-        return tds, C0data, curveOut, np.zeros(0)
-
-    maxdoublings = 30
-
-    doublingtimes = np.diff(tds[:, 0])
-
-    doublingtimes = doublingtimes[: min(doublingtimes.size, maxdoublings)]
 
     return tds, C0data, curveOut, doublingtimes

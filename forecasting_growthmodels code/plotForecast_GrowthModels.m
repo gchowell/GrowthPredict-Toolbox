@@ -538,33 +538,11 @@ for i=tstart1:1:tend1  %rolling window analysis
     %
 
 
-    if getperformance & forecastingperiod>0 & length(data_all)<windowsize1+forecastingperiod
-
-        [length(data_all) windowsize1+forecastingperiod]
-        'entro'
-        warning('Length of time series data is too short to evaluate the forecasting period indicated in <forecastingperiod>. Consider setting <getperformance> to 0 in options_forecast.m or extending the length of the time series.')
-
-        forecastdata=[[timevect_all(1:end);zeros(windowsize1+forecastingperiod-length(data_all),1)+NaN] [data_all(1:end);zeros(windowsize1+forecastingperiod-length(data_all),1)+NaN] median1 LB1 UB1];
-
-        T = array2table(forecastdata);
-        T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
-        T = addForecastMedians(T,median(forecast_model1,2),true);
-        writetable(T,strcat('./output/Forecast-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
-    else
-
-        if length(data_all)>=windowsize1+forecastingperiod
-            forecastdata=[timevect_all(1:length(timevect1)+forecastingperiod) data_all(1:length(timevect1)+forecastingperiod) median1 LB1 UB1];
-        else
-            forecastdata=[[timevect_all(1:end);zeros(windowsize1+forecastingperiod-length(data_all),1)+NaN] [data_all(1:end);zeros(windowsize1+forecastingperiod-length(data_all),1)+NaN] median1 LB1 UB1];
-        end
-
-        T = array2table(forecastdata);
-        T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
-        T = addForecastMedians(T,median(forecast_model1,2),true);
-        writetable(T,strcat('./output/Forecast-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
+    if getperformance && length(data_all) < numel(timevect2)
+        warning('Insufficient observations to score the full forecast horizon.');
     end
+    T = growthForecastTable(timevect2,data_all,median1,LB1,UB1,median(forecast_model1,2));
+    writetable(T,strcat('./output/Forecast-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
     % Save quantiles of the model forecast
 

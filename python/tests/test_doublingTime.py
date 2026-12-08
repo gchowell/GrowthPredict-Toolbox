@@ -1,7 +1,7 @@
 """Regression tests for getDoublingTimeCurve (port of tests/test_doublingTime.m).
 
-Reference values are those of the MATLAB test file. Times are found on a grid
-of 0.01, so they are compared with a tolerance of one grid step.
+Reference values are those of the MATLAB test file. The historical reference values
+were rounded to a 0.01 grid. Exact crossing cases below use tighter tolerances.
 """
 
 import numpy as np
@@ -122,3 +122,17 @@ def test_input_handling():
         with pytest.raises(GrowthPredictError) as e:
             getDoublingTimeCurve(np.ones(10), 1, 0, bad)
         assert e.value.identifier == "GrowthPredict:getDoublingTimeCurve:priorCumulative"
+
+@pytest.mark.parametrize("counts,step,prior,times", [
+    ([5, 3, 2], 1, 0, [2]),
+    ([5, 5, 0, 0, 10, 0], 1, 0, [1, 4]),
+    ([2, 14], 0.5, 0, [1/14, 3/14, 0.5]),
+    ([2, 2, 5], 2, 5, [4]),
+    ([5, 3, 1.9999], 1, 0, []),
+    ([0, 0, 5], 1, 0, []),
+])
+def test_first_doubling_crossings(counts, step, prior, times):
+    crossings, initial, _, durations = getDoublingTimeCurve(counts, step, 0, prior)
+    np.testing.assert_allclose(crossings[:, 0], [0, *times], atol=1e-12)
+    np.testing.assert_allclose(crossings[:, 1], initial * 2**np.arange(len(times)+1))
+    np.testing.assert_allclose(durations, np.diff([0, *times]), atol=1e-12)

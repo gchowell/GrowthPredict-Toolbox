@@ -476,7 +476,8 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         y1 = data1[0, 1]
         I0lb = max(1, 0.2 * y1)
         I0ub = 5 * max(1, y1)
-        I0ub = min(I0ub, Klb)  # keep I0 <= K for saturating models
+        if flag1 in (1, 2, 3, 4):  # only these models have a fitted saturation level K
+            I0ub = min(I0ub, Klb)
         I0lb = min(I0lb, I0ub)  # preserve I0lb <= I0ub
 
     if flag1 == -1:  # EXP
