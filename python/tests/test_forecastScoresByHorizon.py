@@ -148,7 +148,9 @@ def test_nothing_to_score(mpox, curves):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         scores, _ = gp.forecastScoresByHorizon(mpox[:20], mpox[:22], curves[0], curves[1], 4)
-    assert scores.shape == (0, 11)
+    assert scores.shape == (8, 11)
+    assert np.isfinite(scores[[0, 1, 4, 5], 5]).all()
+    assert np.isnan(scores[[2, 3, 6, 7], 5]).all()
 
 
 def test_summary_over_windows():

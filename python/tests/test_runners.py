@@ -603,9 +603,13 @@ def test_messages_for_unusable_requests(tmp_path):
     with pytest.raises(gp.GrowthPredictError, match="calibration period"):
         gp.Run_Forecasting_GrowthModels(1, 1, 4, 2, output_dir=out, plot=False, verbose=False)
 
-    # the horizon cannot be scored: rows 13-32 leave nothing to hold out
-    with pytest.raises(gp.GrowthPredictError, match="too short"):
-        gp.Run_Forecasting_GrowthModels(13, 13, 20, 4, gp.options_forecast().replace(B=2), output_dir=out, plot=False, verbose=False)
+    # All four targets are pending. The model still issues every lead.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, curves, scores, _ = gp.Run_Forecasting_GrowthModels(
+            13, 13, 20, 4, gp.options_forecast().replace(B=2), output_dir=out,
+            plot=False, verbose=False, return_scores=True)
+    assert curves.shape == (24, 2) and np.isnan(scores[:, 3:]).all()
 
     # first window beyond the last possible one (options_fit_mpox as shipped starts at row 37 of 32)
     with pytest.warns(gp.GrowthPredictWarning, match="incompatible tstart and tend"):

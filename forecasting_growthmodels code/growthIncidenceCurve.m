@@ -39,7 +39,8 @@ end
 
 r = z(1); p = z(2); a = z(3); K = z(4); I0 = z(5);
 
-[tout, C] = ode15s(@modifiedLogisticGrowth, tvec, I0, growthODEOptions(), r, p, a, K, flag1);
+rhs = @(t, c) modifiedLogisticGrowth(t, c, r, p, a, K, flag1);
+[tout, C] = ode15s(rhs, tvec, I0, growthODEOptions());
 
 if numel(tout) ~= numel(tvec) || size(C, 1) ~= numel(tvec) || ...
         ~isreal(C) || any(~isfinite(C(:)))

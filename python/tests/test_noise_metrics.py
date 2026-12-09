@@ -220,13 +220,14 @@ def test_scores_without_forecast_or_without_data():
     out = computeforecastperformance(data, data, curves[:6], curves[:6], 0)
     assert all(a.shape == (0, 2) for a in out[5:])
 
-    # forecast rows exist but the observations do not: calibration metrics only
-    with pytest.warns(UserWarning, match="too long"):
-        WISC2, WISFS, _, qf = computeWIS(data, data, curves, 2)
-    assert math.isclose(WISC2, WISC) and WISFS.shape == (0, 2) and qf.shape == (2, 23)
-    with pytest.warns(UserWarning, match="too long"):
-        out = computeforecastperformance(data, data, curves, curves, 2)
-    assert all(a.shape == (0, 2) for a in out[5:])
+    # Issued quantiles remain available while scores await the observations.
+    WISC2, WISFS, _, qf = computeWIS(data, data, curves, 2)
+    assert math.isclose(WISC2, WISC)
+    np.testing.assert_array_equal(WISFS[:, 0], [1, 2])
+    assert np.isnan(WISFS[:, 1]).all()
+    np.testing.assert_allclose(qf, computeQuantiles(data, curves, 2)[1])
+    out = computeforecastperformance(data, data, curves, curves, 2)
+    assert all(a.shape == (2, 2) and np.isnan(a[:, 1]).all() for a in out[5:])
 
     # negative prediction limits are set to zero
     neg = rng.normal(0, 5, size=(6, 200))

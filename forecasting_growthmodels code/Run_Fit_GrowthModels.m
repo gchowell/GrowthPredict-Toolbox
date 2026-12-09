@@ -177,20 +177,6 @@ else
 end
 
 
-% <===========================================================================================================>
-% <====== Check that the number of estimated parameters is smaller than the number of data points= ===========>
-% <===========================================================================================================>
-
-numparams=get_nparams(method1,dist1,flag1,fixI0);
-
-numparams
-windowsize1
-
-if numparams>windowsize1
-
-    error("Number of estimated parameters should not exceed the length of the calibration period. Consider increasing the length of the calibration period.")
-
-end
 
 % <==================================================================================>
 % ============================ Rolling window analysis=====================================>
@@ -269,7 +255,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     timevect_all=DT*data(i:end,1);
 
     % first data point cannot be zero
-    if datac(1)==0
+    if fixI0==1 && datac(1)==0
         % RMSECSS=[RMSECSS;NaN];
         % MSECSS=[MSECSS;NaN];
         % MAECSS=[MAECSS;NaN];
@@ -333,10 +319,18 @@ for i=tstart1:1:tend1  %rolling window analysis
     %pause
 
     % Count likelihoods: complete fval to the full log-likelihood of the informative
-    % observations so that AICc is comparable across estimation methods (zero for least squares).
-    fvalAdjustAICc=growthAICcCountAdjustment(method1,data1(:,2),fixI0,P_model1d(6),P_model1d(7));
+    % observations under the fitted observation law (zero for least squares).
+    conditioned = fitDiagnostics_model1d.conditionOnFirst;
+    nFree = fitDiagnostics_model1d.nFree;
+    numparams = nFree + (method1 == 0);
+    if numparams>windowsize1
 
-    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fval,length(data1(:,1)),fvalAdjustAICc)
+        error("Number of estimated parameters should not exceed the length of the calibration period. Consider increasing the length of the calibration period.")
+
+    end
+    fvalAdjustAICc=growthAICcCountAdjustment(method1,data1(:,2),conditioned);
+
+    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree)
 
     AICcs=[AICcs;[i AICc part1 part2 numparams]];
 
@@ -353,7 +347,7 @@ for i=tstart1:1:tend1  %rolling window analysis
         % so that the epidemic trend is not counted as noise. It replaces the var/mean ratio
         % of 7-point windows of the raw data (getMeanVarianceRatio), which the trend inflates.
         % numparams also counts the Gaussian variance of the least-squares fit, hence the -1.
-        [factor1,dispInfo]=estimatePearsonDispersion(data1(:,2),fitcurve_model1d,numparams-1,1,fixI0);
+        [factor1,dispInfo]=estimatePearsonDispersion(data1(:,2),fitcurve_model1d,numparams-1,1,conditioned);
 
         if ~isfinite(factor1)
             warning('GrowthPredict:Dispersion',['Window %d: the dispersion cannot be estimated (%d usable points for %d curve parameters). ' ...

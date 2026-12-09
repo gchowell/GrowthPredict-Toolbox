@@ -70,6 +70,15 @@ def wis_from_quantiles(quantiles, observed, levels=ALPHAQUANTILES):
     return 2 * np.mean((levels - (error < 0)) * error, axis=1)
 
 
+def _forecast_truth(datalatest, n_calibration, horizon):
+    """One outcome per issued lead, with NaN until the outcome is available."""
+    truth = np.full(horizon, np.nan)
+    observed = datalatest[n_calibration:n_calibration + horizon, 1]
+    truth[:observed.size] = observed
+    truth[~np.isfinite(truth)] = np.nan
+    return truth
+
+
 def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
     """Weighted interval score of the calibration and forecast periods.
 
@@ -81,7 +90,7 @@ def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
         Mean WIS over the calibration period.
     WISFS : ndarray, h-by-2
         Rows ``[horizon, mean WIS of the first `horizon` forecast points]``;
-        empty (0-by-2) without a forecast or when the data do not cover it.
+        empty for zero horizon. A running score is NaN until every contributing lead is observed.
     quantilesc1, quantilesf1 : ndarray
         The 23 predictive quantiles of both periods.
     """
@@ -90,17 +99,11 @@ def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
     tf2 = np.asarray(data1).shape[0]
     forecastingperiod = int(forecastingperiod)
 
-    if datalatest.shape[0] < tf2 + forecastingperiod:
-        warnings.warn("forecasting period is too long to evaluate with available data")
-        qc, _, levels = computeQuantiles(data1, curves, 0)
-        return (float(np.mean(wis_from_quantiles(qc, datalatest[:tf2, 1]))),
-                np.empty((0, 2)), qc, np.zeros((forecastingperiod, len(levels))))
-
     quantilesc1, quantilesf1, _ = computeQuantiles(data1, curves, forecastingperiod)
     WISC = float(np.mean(wis_from_quantiles(quantilesc1, datalatest[:tf2, 1])))
     WISFS = np.zeros((0, 2))
     if forecastingperiod > 0:
-        observed = datalatest[tf2:tf2 + forecastingperiod, 1]
+        observed = _forecast_truth(datalatest, tf2, forecastingperiod)
         at_lead = wis_from_quantiles(quantilesf1, observed)
         leads = np.arange(1, forecastingperiod + 1)
         WISFS = np.column_stack((leads, np.cumsum(at_lead) / leads))
@@ -131,7 +134,7 @@ def computeforecastperformance(data1, datalatest, curvesforecasts1, curvesforeca
         Calibration metrics.
     RMSEFS, MSEFS, MAEFS, PIFS, MISFS : ndarray, h-by-2
         Rows ``[horizon, metric over the first `horizon` forecast points]``;
-        empty (0-by-2) without a forecast or when the data do not cover it.
+        empty for zero horizon. A running score is NaN until every contributing lead is observed.
     """
     c1 = np.atleast_2d(np.asarray(curvesforecasts1, dtype=float))
     c2 = np.atleast_2d(np.asarray(curvesforecasts2, dtype=float))
@@ -172,14 +175,10 @@ def computeforecastperformance(data1, datalatest, curvesforecasts1, curvesforeca
 
     if forecastingperiod > 0:
 
-        if datalatest.shape[0] < tf2 + forecastingperiod:
-            warnings.warn("forecasting period is too long to evaluate with available data")
-            return RMSECS, MSECS, MAECS, PICS, MISCS, RMSEFS, MSEFS, MAEFS, PIFS, MISFS
-
         rows = slice(tf2, tf2 + forecastingperiod)
 
         yfmean = np.median(c1[rows, :], axis=1)
-        dataf = datalatest[rows, 1]
+        dataf = _forecast_truth(datalatest, tf2, forecastingperiod)
 
         lims = _clip0(_row_quantiles(c2[rows, :], [0.025, 0.975]))
         Lt, Ut = lims[:, 0], lims[:, 1]
@@ -189,6 +188,7 @@ def computeforecastperformance(data1, datalatest, curvesforecasts1, curvesforeca
         sq = (dataf - yfmean) ** 2
         ab = np.abs(dataf - yfmean)
         inside = ((dataf >= Lt) & (dataf <= Ut)).astype(float)
+        inside[~np.isfinite(dataf)] = np.nan
         score = (Ut - Lt) + (2 / 0.05) * (Lt - dataf) * (dataf < Lt) + (2 / 0.05) * (dataf - Ut) * (dataf > Ut)
 
         MSEf = np.cumsum(sq) / horizons
@@ -457,7 +457,7 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
     h = int(forecastingperiod)
 
     scores = np.zeros((0, len(BYHORIZON_COLUMNS)))
-    if h < 1 or datalatest.shape[0] < tf2 + h:
+    if h < 1:
         return scores, None
 
     calibration = np.asarray(data1)
@@ -467,7 +467,7 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
         warnings.simplefilter("ignore")
         perf = computeforecastperformance(data1, datalatest, c1, c2, h)
         _, WISFS, _, issued = computeWIS(data1, datalatest, c2, h)
-        truth = datalatest[tf2:tf2 + h, 1]
+        truth = _forecast_truth(datalatest, tf2, h)
         wis_step = wis_from_quantiles(issued, truth)
     MSEFS, MAEFS, PIFS = perf[6], perf[7], perf[8]
 
@@ -484,7 +484,7 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
     MSEFS_base, MAEFS_base, PIFS_base = perfB[6], perfB[7], perfB[8].copy()
     if hasInterval:
         _, WISFS_base, _, issued_base = computeWIS(data1, datalatest, base2, h)
-        wis_step_base = wis_from_quantiles(issued_base, datalatest[tf2:tf2 + h, 1])
+        wis_step_base = wis_from_quantiles(issued_base, truth)
     else:
         # too few past errors for an interval: point scores only
         WISFS_base = np.column_stack([np.arange(1, h + 1), np.full(h, np.nan)])
@@ -532,7 +532,7 @@ def forecastSummaryByHorizon(scores, horizon):
     ----------
     scores : array, one row per window, model and horizon
         Columns: window start, model, horizon, MAE, MSE, coverage of the 95%
-        PI (%), WIS, WIS of the baseline (further columns are ignored). Model 0
+        PI (%), WIS, WIS of the baseline. Direct lead scores, when supplied,\n        support verification with missing earlier outcomes. Model 0
         is the baseline. The scores of horizon h are averages over the first h
         steps of a forecast.
     horizon : int
@@ -559,7 +559,7 @@ def forecastSummaryByHorizon(scores, horizon):
     scores = np.asarray(scores, dtype=float)
     if scores.size == 0:
         return np.zeros((0, ncol)), columns
-    scores = np.atleast_2d(scores)[:, :8]
+    scores = np.atleast_2d(scores)
     horizon = int(horizon)
     windows = np.unique(scores[:, 0])
     models = np.unique(scores[:, 1])
@@ -567,6 +567,7 @@ def forecastSummaryByHorizon(scores, horizon):
 
     # scores of each model as window-by-horizon arrays (NaN where there is no row)
     maeOf, covOf, wisOf = [], [], []
+    leads = []
     for model in models:
         mae = np.full((nWindows, horizon), np.nan)
         cov = np.full((nWindows, horizon), np.nan)
@@ -579,6 +580,16 @@ def forecastSummaryByHorizon(scores, horizon):
                 mae[windowIndex[k], h - 1] = rowsModel[k, 3]
                 cov[windowIndex[k], h - 1] = rowsModel[k, 5]
                 wis[windowIndex[k], h - 1] = rowsModel[k, 6]
+        step = np.stack([scoresAtStep(a) for a in (mae, cov, wis)], axis=-1)
+        # A later outcome can arrive before an earlier lead. Its individual
+        # score is available even while the running mean is undefined.
+        if scores.shape[1] >= 12:
+            for row, window in zip(rowsModel, windowIndex):
+                col = int(row[2]) - 1
+                if 0 <= col < horizon:
+                    missing = ~np.isfinite(step[window, col])
+                    step[window, col, missing] = row[9:12][missing]
+        leads.append(step)
         maeOf.append(mae)
         covOf.append(cov)
         wisOf.append(wis)
@@ -596,21 +607,20 @@ def forecastSummaryByHorizon(scores, horizon):
     for m, model in enumerate(models):
         maeM, covM, wisM = maeOf[m], covOf[m], wisOf[m]
         # scores at step h alone
-        wisStep, covStep, maeStep = scoresAtStep(wisM), scoresAtStep(covM), scoresAtStep(maeM)
+        maeStep, covStep, wisStep = np.moveaxis(leads[m], -1, 0)
         if base is None:
             maeB = wisB = wisStepB = maeStepB = nothing
         else:
             maeB, wisB = maeOf[base], wisOf[base]
-            wisStepB, maeStepB = scoresAtStep(wisB), scoresAtStep(maeB)
+            maeStepB, _, wisStepB = np.moveaxis(leads[base], -1, 0)
         for h in range(horizon):
             row = np.full(ncol, np.nan)
             row[0] = model
             row[1] = h + 1
             have = np.isfinite(maeM[:, h])
             row[2] = np.sum(have)
-            if row[2] == 0:
-                continue
-            row[3] = np.mean(maeM[have, h])
+            if np.any(have):
+                row[3] = np.mean(maeM[have, h])
             haveCov = np.isfinite(covM[:, h])
             if np.any(haveCov):
                 row[4] = np.mean(covM[haveCov, h])

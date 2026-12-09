@@ -1,4 +1,4 @@
-function [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fval,n,fvalAdjust)
+function [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fval,n,fvalAdjust,nFree)
 %GETAICC  Corrected Akaike information criterion of a growth-model fit.
 %
 %   [AICc, part1, part2, numparams, nEff] = getAICc(method1, dist1, flag1, fixI0, fval, n)
@@ -17,8 +17,7 @@ function [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fva
 %   Revised November 2026 (following QuantDiffForecast):
 %     * Least squares uses the complete Gaussian log-likelihood,
 %           -2 log L = nEff*log(SSE/nEff) + nEff*log(2*pi) + nEff.
-%       The values are now comparable with the count likelihoods (given
-%       fvalAdjust).
+%       Compare models on a common observation scale and likelihood measure.
 %     * nEff = n - 1 when fixI0 = 1: the first fitted value equals the first
 %       observation by construction, so that point carries no information.
 %     * Effect on least-squares model ranking within one window: with
@@ -27,7 +26,7 @@ function [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fva
 %       fixI0 = 1 the sample size is n - 1 instead of n, so differences
 %       change by a factor (n-1)/n in the fit term and slightly in the
 %       small-sample term; close calls can change order.
-%     * The number of parameters comes from get_nparams (one definition).
+%     * Pass the optimizer nFree as the eighth argument for constrained fits.\n%       The model-based count is retained for calls without bounds information.
 %     * Too few data points is an error at the call site of the runners; here
 %       AICc = Inf with a warning, as before.
 
@@ -35,7 +34,11 @@ if nargin < 7 || isempty(fvalAdjust)
     fvalAdjust = 0;
 end
 
-numparams=get_nparams(method1,dist1,flag1,fixI0);
+if nargin < 8 || isempty(nFree)
+    numparams = get_nparams(method1,dist1,flag1,fixI0);
+else
+    numparams = nFree + (method1 == 0);  % least squares estimates residual variance
+end
 
 nEff=n;
 if ~isempty(fixI0) && fixI0==1

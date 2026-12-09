@@ -1,4 +1,4 @@
-function [objfunction, fitcurve, C] = growthObjective(z, tvec, ydata, flag1, method1)
+function [objfunction, fitcurve, C] = growthObjective(z, tvec, ydata, flag1, method1, conditionOnFirst)
 %GROWTHOBJECTIVE  Objective of the growth-model fit, without global variables.
 %
 %   objfunction = growthObjective(z, tvec, ydata, flag1, method1)
@@ -19,13 +19,14 @@ function [objfunction, fitcurve, C] = growthObjective(z, tvec, ydata, flag1, met
 %   Because every input is an argument, the function can run on parallel
 %   workers (MultiStart 'UseParallel').
 
+if nargin < 6, conditionOnFirst = false; end
 objfunction = Inf;
 fitcurve = [];
 C = [];
 
 try
     [fitcurve, C] = growthIncidenceCurve(z, tvec, flag1);
-    objfunction = growthObjectiveValue(fitcurve, ydata, method1, z(6), z(7));
+    objfunction = growthObjectiveValue(fitcurve, ydata, method1, z(6), z(7), conditionOnFirst);
 catch ME
     if nargout > 1
         rethrow(ME);

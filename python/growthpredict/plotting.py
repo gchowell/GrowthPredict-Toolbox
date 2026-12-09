@@ -913,14 +913,6 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
             )  # fmt: skip
             _style(ax, min(16, fs))
 
-        if getperformance and forecastingperiod > 0 and W.data_all.size < s.windowsize1 + forecastingperiod:
-            warn(
-                "GrowthPredict:seriesTooShort",
-                "Length of time series data is too short to evaluate the forecasting period indicated in "
-                "<forecastingperiod>. Consider setting <getperformance> to 0 in the forecast options or "
-                "extending the length of the time series.",
-            )
-
         gpio.writetable(
             s.names.window_csv_tstart_last("Forecast", i),
             _forecast_table(W),

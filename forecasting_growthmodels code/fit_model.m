@@ -371,7 +371,8 @@ fromQ = @(U) localFromQ(U,tf,free,LBt,spanT,z0);     % rows of u -> rows of z
 
 % Objective in original units; no global variables, so it can run on workers.
 tvecFit=timevect; yFit=ydata; flagFit=flag1; methodFit=method1;
-f  = @(Z) growthObjective(Z,tvecFit,yFit,flagFit,methodFit);
+conditionOnFirst = fixI0 == 1 && LB(5) == I0 && UB(5) == I0;
+f  = @(Z) growthObjective(Z,tvecFit,yFit,flagFit,methodFit,conditionOnFirst);
 fq = @(U) f(fromQ(U));
 
 f0 = f(z0);
@@ -381,25 +382,6 @@ else
     fscale = 1;
 end
 fqs = @(U) localBound(fq(U)/fscale);     % what fmincon minimizes
-
-options=optimoptions('fmincon', ...
-    'Algorithm','sqp', ...
-    'StepTolerance',1e-10, ...
-    'FunctionTolerance',1e-10, ...
-    'OptimalityTolerance',1e-8, ...
-    'FiniteDifferenceType','forward', ...
-    'FiniteDifferenceStepSize',1e-6, ...
-    'ScaleProblem','none', ...           % scaling is done explicitly above
-    'MaxFunctionEvaluations',20000, ...
-    'MaxIterations',20000, ...
-    'Display','off');
-
-if isstruct(fitopts) && isfield(fitopts,'optimOptions') && isstruct(fitopts.optimOptions)
-    keys=fieldnames(fitopts.optimOptions);
-    for j=1:numel(keys)
-        options=optimoptions(options,keys{j},fitopts.optimOptions.(keys{j}));
-    end
-end
 
 % <============================================================================>
 % <============================ Start points ==================================>
@@ -415,19 +397,6 @@ starts = makeStarts();
 initialguess = starts;
 
 persistent parallelUnavailable
-ms = MultiStart('Display','off');
-if useParallel && ~isequal(parallelUnavailable,true)
-    try
-        gcp;                                           % start or reuse the pool
-        ms = MultiStart('Display','off','UseParallel',true);
-    catch ME
-        parallelUnavailable = true;
-        warning('GrowthPredict:fit_model:Parallel', ...
-            ['Parallel pool unavailable (%s); running MultiStart serially for the rest of ' ...
-            'this session (clear fit_model to retry).'], ME.message);
-    end
-end
-
 maxAttempts=3; % Initial attempt plus at most two retries.
 attempt=0;
 flagg=-Inf;
@@ -442,6 +411,38 @@ if nFree==0
     fval=f(z0); flagg=1; bestP=z0; bestFval=fval; startAgreement=1;
 
 else
+
+    options=optimoptions('fmincon', ...
+        'Algorithm','sqp', ...
+        'StepTolerance',1e-10, ...
+        'FunctionTolerance',1e-10, ...
+        'OptimalityTolerance',1e-8, ...
+        'FiniteDifferenceType','forward', ...
+        'FiniteDifferenceStepSize',1e-6, ...
+        'ScaleProblem','none', ...           % scaling is done explicitly above
+        'MaxFunctionEvaluations',20000, ...
+        'MaxIterations',20000, ...
+        'Display','off');
+
+    if isstruct(fitopts) && isfield(fitopts,'optimOptions') && isstruct(fitopts.optimOptions)
+        keys=fieldnames(fitopts.optimOptions);
+        for j=1:numel(keys)
+            options=optimoptions(options,keys{j},fitopts.optimOptions.(keys{j}));
+        end
+    end
+
+    ms = MultiStart('Display','off');
+    if useParallel && ~isequal(parallelUnavailable,true)
+        try
+            gcp;                                           % start or reuse the pool
+            ms = MultiStart('Display','off','UseParallel',true);
+        catch ME
+            parallelUnavailable = true;
+            warning('GrowthPredict:fit_model:Parallel', ...
+                ['Parallel pool unavailable (%s); running MultiStart serially for the rest of ' ...
+                'this session (clear fit_model to retry).'], ME.message);
+        end
+    end
 
     problem = createOptimProblem('fmincon','objective',fqs,'x0',toQ(z0), ...
         'lb',zeros(1,nFree),'ub',ones(1,nFree),'options',options);
@@ -531,7 +532,7 @@ end
 % Final evaluation: fval, fitcurve and residual from ONE call at the returned P.
 % This call throws if the curve cannot be evaluated.
 optimizerFval=fval;
-[fval,fitcurve]=growthObjective(P,timevect,ydata,flag1,method1);
+[fval,fitcurve]=growthObjective(P,timevect,ydata,flag1,method1,conditionOnFirst);
 
 residual=fitcurve-ydata;
 
@@ -580,7 +581,7 @@ if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)
 end
 
 if nargout>8
-    fitDiagnostics=struct('LB',LB,'UB',UB,'freeIndex',free,'nFree',nFree, ...
+    fitDiagnostics=struct('LB',LB,'UB',UB,'freeIndex',free,'nFree',nFree,'conditionOnFirst',conditionOnFirst, ...
         'logscaleMask',tf,'seed',z0,'objectiveAtSeed',f0,'objectiveScale',fscale, ...
         'optimizerObjective',optimizerFval,'finalObjective',fval, ...
         'exitflag',flagg,'attempts',attempt,'startAgreement',startAgreement, ...

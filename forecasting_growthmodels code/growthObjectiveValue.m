@@ -1,4 +1,4 @@
-function objfunction = growthObjectiveValue(fitcurve, observations, method1, alpha, d)
+function objfunction = growthObjectiveValue(fitcurve, observations, method1, alpha, d, conditionOnFirst)
 %GROWTHOBJECTIVEVALUE  Score a fitted incidence curve against the data.
 %
 %   objfunction = growthObjectiveValue(fitcurve, observations, method1, alpha, d)
@@ -43,6 +43,10 @@ if sum(yfit) == 0
         'The fitted curve is identically zero.');
 end
 
+if nargin >= 6 && conditionOnFirst
+    yfit = yfit(2:end);
+    ydata = ydata(2:end);
+end
 yfit(yfit == 0) = 0.001;   % allows the logarithms below
 yg = max(ydata, 0);        % argument of the gamma terms
 
@@ -70,10 +74,25 @@ switch method1
 
     case 5  % negative binomial, VAR = mean + alpha*mean^d
 
-        m = (1 ./ alpha) .* yfit.^(2 - d);
-        objfunction = -sum(gammaln(yg + m) - gammaln(m) ...
-            + ydata .* log(alpha .* yfit.^(d - 1)) ...
-            - (ydata + m) .* log(1 + alpha .* yfit.^(d - 1)));
+        logOdds = log(alpha) + (d-1).*log(yfit);
+        logSize = log(yfit)-logOdds;
+        large = logSize > log(1e6*max(1,yg).^2);
+        terms = zeros(size(yfit));
+        % Large shape: avoid subtracting almost identical log-gammas.
+        invSize = exp(-logSize(large));
+        y = yg(large);
+        correction = y.*(y-1).*invSize/2 - y.*(y-1).*(2*y-1).*invSize.^2/12;
+        v = exp(logOdds(large));
+        ratio = ones(size(v)); nz = v~=0;
+        ratio(nz) = log1p(v(nz))./v(nz);
+        terms(large) = correction + y.*log(yfit(large)) - y.*log1p(v) - yfit(large).*ratio;
+        % Small shape: retain log(size) even if size underflows.
+        lm = logSize(~large); m = exp(lm); x = logOdds(~large); y = yg(~large);
+        rising = zeros(size(m)); pos = y>0;
+        rising(pos) = gammaln(m(pos)+y(pos)) - gammaln(1+m(pos)) + lm(pos);
+        soft = log1p(exp(-abs(x)));
+        terms(~large) = rising - ydata(~large).*(max(-x,0)+soft) - m.*(max(x,0)+soft);
+        objfunction = -sum(terms);
 
     otherwise
         error('GrowthPredict:growthObjectiveValue:UnsupportedMethod', ...

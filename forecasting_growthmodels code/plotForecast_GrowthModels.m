@@ -538,9 +538,6 @@ for i=tstart1:1:tend1  %rolling window analysis
     %
 
 
-    if getperformance && length(data_all) < numel(timevect2)
-        warning('Insufficient observations to score the full forecast horizon.');
-    end
     T = growthForecastTable(timevect2,data_all,median1,LB1,UB1,median(forecast_model1,2));
     writetable(T,strcat('./output/Forecast-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 

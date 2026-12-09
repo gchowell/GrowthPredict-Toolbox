@@ -2,6 +2,14 @@
 
 Versions follow the tags of this repository. Entries list what changed for a user of the toolbox; "Rerun" says which earlier results are affected.
 
+## Unreleased (Python 1.1.2)
+
+- Fixed initial observations are conditioned out of the fitting and bootstrap objectives. Refit existing fixed-state negative-binomial analyses to update dispersion and intervals.
+- Stabilized the power-variance negative-binomial likelihood at extreme shape values encountered during bootstrap refitting.
+- AICc uses the actual number of free fitted coordinates plus the residual variance for least squares. Regenerate AICc for analyses with externally fixed parameters.
+- Issued quantiles are available for every forecast lead. Model and baseline scores become available as each observed target arrives. Running scores and full-horizon summaries remain missing until their required targets are verified.
+- Run the Python suite from the python directory with python -m pytest. In the MATLAB code directory, add the tests directory to the path and run testConditionalFitAndPartialScores. In Octave load the statistics package first.
+
 ## Unreleased
 
 Checked in Python. In MATLAB `runtests('tests')` passes 60 of 60, the three fit plotting functions were run with an adjusted last window start and `plotForecast_GrowthModels.m` with 16 windows (figure 400: 16 panels, 4-by-4). See `docs/validation/plot-windows.md`.

@@ -52,7 +52,7 @@ def get_nparams(method1, dist1, flag1, fixI0):
     return numparams
 
 
-def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None):
+def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None, nFree=None):
     """Corrected Akaike information criterion of a growth-model fit (``getAICc.m``).
 
     Parameters
@@ -65,6 +65,10 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None):
     fvalAdjust : float, optional
         (Count likelihoods) amount that completes ``fval`` to the full negative
         log-likelihood, from :func:`growthAICcCountAdjustment`. Omitted -> 0.
+
+    nFree : int, optional
+        Number of free optimizer coordinates, including fitted count dispersion
+        parameters. Least squares adds a separately estimated residual variance.
 
     Returns
     -------
@@ -80,7 +84,8 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None):
     if fvalAdjust is None or np.size(fvalAdjust) == 0:
         fvalAdjust = 0
 
-    numparams = get_nparams(method1, dist1, flag1, fixI0)
+    numparams = (get_nparams(method1, dist1, flag1, fixI0) if nFree is None
+                 else int(nFree) + int(method1 == 0))
 
     nEff = n
     if fixI0 is not None and fixI0 == 1:
@@ -108,19 +113,13 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None):
     return AICc, part1, part2, numparams, nEff
 
 
-def growthAICcCountAdjustment(method1, ydata, fixI0=None, alpha=None, d=None):
+def growthAICcCountAdjustment(method1, ydata, fixI0=None, alpha=None, d=None, *, conditioned=True):
     """Complete the count objective to a full log-likelihood for AICc.
 
-    Port of ``growthAICcCountAdjustment.m``. For the Poisson and negative
-    binomial methods (``method1 = 1, 3, 4, 5``) the fitting objective is the
-    negative log-likelihood WITHOUT ``sum(log(y!))``. The returned ``adj`` is
-    the amount to add so that ``fval + adj`` is the full negative
-    log-likelihood of the observations that count toward the sample size:
-
-        adj = sum(gammaln(y + 1)) over the informative observations
-              - (objective of the fixed first point)            [fixI0 = 1 only]
-
-    ``adj`` is 0 for ``method1 = 0``. Returns ``(adj, info)``.
+    Current fits exclude the first observation if it supplies the initial
+    state. Restore the log-factorials of the informative observations.
+    For an older or explicitly all-row objective pass conditioned=False,
+    together with the fitted dispersion and variance exponent.
     """
     ydata = np.asarray(ydata, dtype=float).ravel()
     adj = 0.0
@@ -142,7 +141,7 @@ def growthAICcCountAdjustment(method1, ydata, fixI0=None, alpha=None, d=None):
     logFact = float(np.sum(gammaln(np.maximum(y[~pinned], 0) + 1)))
 
     firstTerm = 0.0
-    if np.any(pinned):
+    if np.any(pinned) and not conditioned:
         y1 = y[pinned]
         mu1 = y1.copy()
         mu1[mu1 == 0] = 0.001  # the objective's own replacement for a zero mean

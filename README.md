@@ -114,7 +114,7 @@ Place a numeric, headerless, two-column text file in `input/`. Set `cadfilename1
 | 1 | Ordered time index with unit spacing, such as `0, 1, 2, …`. One step represents one day for daily data or one week for weekly data. |
 | 2 | Incidence during each interval. Use nonnegative integer observations for Poisson or negative-binomial likelihoods. Resolve missing intervals and reporting corrections before fitting. |
 
-For **cumulative** observations, begin the filename with `cumulative` (case-insensitive). The loader keeps the first value and differences subsequent rows, giving `[C(1); diff(C)]`. If the first count includes events from before the first observation interval, prepare the incidence series explicitly. A zero in the first row of a calibration window triggers a warning and the runners substitute `0.01` for that observation during fitting.
+For **cumulative** observations, begin the filename with `cumulative` (case-insensitive). The loader keeps the first value and differences subsequent rows, giving `[C(1); diff(C)]`. If the first count includes events from before the first observation interval, prepare the incidence series explicitly. With a fixed initial state, a zero in the first row of a calibration window triggers a warning and the runners use a starting value of `0.01`. When estimating the initial state, the fit retains an observed zero.
 
 ## Growth models
 
@@ -156,7 +156,7 @@ For each window, the runner generates `B` simulated calibration datasets and ref
 
 The small-sample corrected Akaike information criterion (AICc) uses the Gaussian likelihood with an estimated residual variance for least squares, and the full count likelihood for Poisson and negative-binomial fits. With `fixI0 = 1`, the calculation conditions on the first observation, leaving $n_{\mathrm{eff}}=n-1$ for a window of length $n$. With `fixI0 = 0`, $n_{\mathrm{eff}}=n$ and the estimated initial state counts toward the parameter count $k$.
 
-Compare candidate models on the same observations with the same initial-state treatment. Lower AICc indicates greater relative support under the chosen likelihood. A finite small-sample correction requires $n_{\mathrm{eff}}>k+1$. For example, the default GLM fit has $k=4$ (three growth parameters and one residual variance), so it needs at least seven observations with a fixed initial state. Historical AICc exports can use an earlier calculation. [AICc calculation](forecasting_growthmodels%20code/getAICc.m) · [Count-likelihood adjustment](forecasting_growthmodels%20code/growthAICcCountAdjustment.m)
+The fitting objective, including bootstrap refits, omits the first observation when it fixes the initial state. Estimated initial states use all observations. The runners count free coordinates in the fitted parameter bounds and add one residual variance for least squares. A value specified in advance with equal lower and upper bounds adds no parameter. A parameter chosen by fitting these same data still contributes to model complexity. Compare AICc on the same observations, initial-state treatment and likelihood measure. For Gaussian density versus count probability models, compare held-out forecast scores. Lower AICc indicates greater relative support under the chosen likelihood. A finite small-sample correction requires $n_{\mathrm{eff}}>k+1$. For example, the default GLM fit has $k=4$ (three growth parameters and one residual variance), so it needs at least seven observations with a fixed initial state. Historical AICc exports can use an earlier calculation. [AICc calculation](forecasting_growthmodels%20code/getAICc.m) · [Count-likelihood adjustment](forecasting_growthmodels%20code/growthAICcCountAdjustment.m)
 
 ## Rolling windows and forecast evaluation
 
@@ -168,7 +168,7 @@ Run_Forecasting_GrowthModels(1, 6, 20, 4);
 plotForecast_GrowthModels(1, 6, 20, 4);
 ```
 
-The first window fits rows 1–20 and forecasts rows 21–24. The last fits rows 6–25 and forecasts rows 26–29. For `N` observations and horizon `h`, a fully scored run requires `tend1 + windowsize1 - 1 + h <= N`. With the default `getperformance = 1`, the runner stops if the full horizon cannot be evaluated. For forecasts beyond the series, set `getperformance = 0` in the forecast options. The runner still calls its scoring functions, which can warn about unavailable observations. Predictive quantiles are calculated separately.
+The first window fits rows 1–20 and forecasts rows 21–24. The last fits rows 6–25 and forecasts rows 26–29. For `N` observations and horizon `h`, a fully scored run requires `tend1 + windowsize1 - 1 + h <= N`. With the default performance exports enabled, the runner issues all forecast leads and scores each observed outcome. Pending targets have missing scores. A running score through lead h becomes available when every outcome through h is known. An observed later lead can have an individual score while an earlier outcome is pending. The rolling summary's windows column counts complete prefixes. Set getperformance to 0 to suppress the forecast performance CSVs.
 
 <p align="center">
   <img src="docs/images/rollingForecasts.png" alt="One forecast panel per rolling window, showing data, prediction intervals and the end of each calibration window" width="100%">

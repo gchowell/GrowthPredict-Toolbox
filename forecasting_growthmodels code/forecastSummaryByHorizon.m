@@ -62,6 +62,7 @@ nWindows = numel(windows);
 
 % scores of each model as window-by-horizon arrays (NaN where there is no row)
 maeOf = cell(numel(models),1); covOf = maeOf; wisOf = maeOf;
+leadScores = cell(numel(models),1);
 for m = 1:numel(models)
     maeOf{m} = NaN(nWindows,horizon); covOf{m} = NaN(nWindows,horizon); wisOf{m} = NaN(nWindows,horizon);
     rowsModel = scores(scores(:,2)==models(m),:);
@@ -74,6 +75,21 @@ for m = 1:numel(models)
             wisOf{m}(windowIndex(k),h) = rowsModel(k,7);
         end
     end
+    step = cat(3,scoresAtStep(maeOf{m}),scoresAtStep(covOf{m}),scoresAtStep(wisOf{m}));
+    % Use direct lead scores when a missing earlier outcome prevents differencing.
+    if size(rowsModel,2) >= 12
+        for k = 1:size(rowsModel,1)
+            h = rowsModel(k,3);
+            if h >= 1 && h <= horizon
+                direct = reshape(rowsModel(k,10:12),1,1,3);
+                current = step(windowIndex(k),h,:);
+                missing = ~isfinite(current);
+                current(missing) = direct(missing);
+                step(windowIndex(k),h,:) = current;
+            end
+        end
+    end
+    leadScores{m} = step;
 end
 
 base = find(models==0,1);
@@ -83,16 +99,16 @@ for m = 1:numel(models)
     maeM = maeOf{m}; covM = covOf{m}; wisM = wisOf{m};
 
     % scores at step h alone
-    wisStep = scoresAtStep(wisM);
-    covStep = scoresAtStep(covM);
-    maeStep = scoresAtStep(maeM);
+    wisStep = leadScores{m}(:,:,3);
+    covStep = leadScores{m}(:,:,2);
+    maeStep = leadScores{m}(:,:,1);
 
     if isempty(base)
         maeB = NaN(nWindows,horizon); wisB = maeB; wisStepB = maeB; maeStepB = maeB;
     else
         maeB = maeOf{base}; wisB = wisOf{base};
-        wisStepB = scoresAtStep(wisB);
-        maeStepB = scoresAtStep(maeB);
+        wisStepB = leadScores{base}(:,:,3);
+        maeStepB = leadScores{base}(:,:,1);
     end
 
     for h = 1:horizon
@@ -103,11 +119,7 @@ for m = 1:numel(models)
 
         have = isfinite(maeM(:,h));
         row(3) = sum(have);
-        if row(3)==0
-            continue
-        end
-
-        row(4) = mean(maeM(have,h));
+        if any(have), row(4) = mean(maeM(have,h)); end
 
         haveCov = isfinite(covM(:,h));
         if any(haveCov), row(5) = mean(covM(haveCov,h)); end

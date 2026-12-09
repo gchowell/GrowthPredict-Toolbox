@@ -19,7 +19,7 @@ import os
 import numpy as np
 
 from . import io as gpio
-from .aicc import get_nparams, getAICc, growthAICcCountAdjustment
+from .aicc import getAICc, growthAICcCountAdjustment
 from .errors import GrowthPredictError, warn
 from .fitting import fit_model, initialParams
 from .metrics import (
@@ -257,25 +257,6 @@ def _run(
     tend1 = int(opts.tend1 if tend1_pass is None else tend1_pass)
     windowsize1 = int(opts.windowsize1 if windowsize1_pass is None else windowsize1_pass)
 
-    # <===========================================================================================================>
-    # <====== Check that the number of estimated parameters is smaller than the number of data points ============>
-    # <===========================================================================================================>
-
-    numparams = get_nparams(method1, dist1, flag1, fixI0)
-
-    if forecast_mode:
-        if numparams >= windowsize1:
-            raise GrowthPredictError(
-                "GrowthPredict:calibrationPeriod",
-                "Number of estimated parameters should be smaller than the calibration period. "
-                "Consider increasing the length of the calibration period.",
-            )
-    elif numparams > windowsize1:
-        raise GrowthPredictError(
-            "GrowthPredict:calibrationPeriod",
-            "Number of estimated parameters should not exceed the length of the calibration period. "
-            "Consider increasing the length of the calibration period.",
-        )
 
     # <==================================================================================>
     # ============================ Rolling window analysis ==============================>
@@ -336,22 +317,13 @@ def _run(
         timevect_all = DT * data[i - 1 :, 0]
 
         # first data point cannot be zero
-        if datac[0] == 0:
+        if fixI0 == 1 and datac[0] == 0:
             warn(
                 "GrowthPredict:FirstPointZero",
                 "Window %d: the first data point is zero; it is replaced by 0.01 for the fit. "
                 "Consider fixI0 = 0 or a later tstart1." % i,
             )
             datac[0] = 0.01
-
-        if forecast_mode and getperformance and data_all.size < windowsize1 + forecastingperiod:
-            raise GrowthPredictError(
-                "GrowthPredict:seriesTooShort",
-                "Length of time series data is too short to evaluate the forecasting period indicated in "
-                "<forecastingperiod> (%d observations from the window start, %d needed). "
-                "Set getperformance = 0 to forecast beyond the data."
-                % (data_all.size, windowsize1 + forecastingperiod),
-            )
 
         data1 = np.column_stack([data[t_window, 0], datac])
 
@@ -366,12 +338,28 @@ def _run(
         fitDiagnostics_model1d = fit_d.fitDiagnostics
         initialguess = fit_d.initialguess
 
+        conditioned = fitDiagnostics_model1d.conditionOnFirst
+        numparams = fitDiagnostics_model1d.nFree + int(method1 == 0)
+        if forecast_mode:
+            if numparams >= windowsize1:
+                raise GrowthPredictError(
+                    "GrowthPredict:calibrationPeriod",
+                    "Number of estimated parameters should be smaller than the calibration period. "
+                    "Consider increasing the length of the calibration period.",
+                )
+        elif numparams > windowsize1:
+            raise GrowthPredictError(
+                "GrowthPredict:calibrationPeriod",
+                "Number of estimated parameters should not exceed the length of the calibration period. "
+                "Consider increasing the length of the calibration period.",
+            )
+
         # Count likelihoods: complete fval to the full log-likelihood of the informative
-        # observations so that AICc is comparable across estimation methods (zero for least squares).
-        fvalAdjustAICc, _ = growthAICcCountAdjustment(method1, data1[:, 1], fixI0, P_model1d[5], P_model1d[6])
+        # observations on the specified observation scale (zero for least squares).
+        fvalAdjustAICc, _ = growthAICcCountAdjustment(method1, data1[:, 1], conditioned)
 
         AICc, part1, part2, numparams, nEff = getAICc(
-            method1, dist1, flag1, fixI0, fval, data1.shape[0], fvalAdjustAICc
+            method1, dist1, flag1, conditioned, fval, data1.shape[0], fvalAdjustAICc, fitDiagnostics_model1d.nFree
         )
 
         acc["AICcs"].append([i, AICc, part1, part2, numparams])
@@ -387,7 +375,7 @@ def _run(
             # Pearson dispersion of the data around the FITTED curve (quasi-Poisson estimator),
             # so that the epidemic trend is not counted as noise.
             # numparams also counts the Gaussian variance of the least-squares fit, hence the -1.
-            factor1, dispInfo = estimatePearsonDispersion(data1[:, 1], fitcurve_model1d, numparams - 1, 1, fixI0)
+            factor1, dispInfo = estimatePearsonDispersion(data1[:, 1], fitcurve_model1d, numparams - 1, 1, conditioned)
 
             if not np.isfinite(factor1):
                 warn(

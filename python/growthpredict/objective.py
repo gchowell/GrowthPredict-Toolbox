@@ -15,7 +15,7 @@ from .errors import GrowthPredictError
 from .models import growthIncidenceCurve
 
 
-def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0):
+def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0, *, condition_on_first=False):
     """Score a fitted incidence curve against the data.
 
     Port of ``growthObjectiveValue.m``.
@@ -68,6 +68,9 @@ def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0):
             "The fitted curve is identically zero.",
         )
 
+    if condition_on_first:
+        yfit, ydata = yfit[1:], ydata[1:]
+
     yfit = np.where(yfit == 0, 0.001, yfit)  # allows the logarithms below
     yg = np.maximum(ydata, 0)  # argument of the gamma terms
 
@@ -100,13 +103,31 @@ def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0):
 
         elif method1 == 5:  # negative binomial, VAR = mean + alpha*mean^d
 
-            m = (1 / alpha) * yfit ** (2 - d)
-            objfunction = -np.sum(
-                gammaln(yg + m)
-                - gammaln(m)
-                + ydata * np.log(alpha * yfit ** (d - 1))
-                - (ydata + m) * np.log(1 + alpha * yfit ** (d - 1))
-            )
+            log_odds = np.log(alpha) + (d - 1) * np.log(yfit)
+            log_size = np.log(yfit) - log_odds
+            # For large shape the two log-gammas cancel. Expand the log of
+            # the rising factorial around its Poisson limit in this region.
+            large = log_size > np.log(1e6 * np.maximum(1, yg)**2)
+            terms = np.zeros_like(yfit)
+            inv = np.exp(-log_size[large])
+            y = yg[large]
+            correction = y*(y-1)*inv/2 - y*(y-1)*(2*y-1)*inv**2/12
+            v = np.exp(log_odds[large])
+            ratio = np.ones_like(v)
+            np.divide(np.log1p(v), v, out=ratio, where=v != 0)
+            terms[large] = (correction + y*np.log(yfit[large]) - y*np.log1p(v)
+                            - yfit[large]*ratio)
+            # Small shape: log Gamma(m) = log Gamma(1+m) - log(m).
+            # Keep log(m) even if exp(log(m)) underflows.
+            m = np.exp(log_size[~large])
+            y = yg[~large]
+            log_rising = np.zeros_like(m)
+            pos = y > 0
+            log_rising[pos] = (gammaln(m[pos]+y[pos]) - gammaln(1+m[pos])
+                               + log_size[~large][pos])
+            terms[~large] = (log_rising - ydata[~large]*np.logaddexp(0, -log_odds[~large])
+                             - m*np.logaddexp(0, log_odds[~large]))
+            objfunction = -terms.sum()
 
         else:
             raise GrowthPredictError(
@@ -124,7 +145,7 @@ def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0):
     return objfunction
 
 
-def growthObjective(z, tvec, ydata, flag1, method1, full_output=False):
+def growthObjective(z, tvec, ydata, flag1, method1, full_output=False, *, condition_on_first=False):
     """Objective of the growth-model fit, without global variables.
 
     Port of ``growthObjective.m``; ``z = [r, p, a, K, I0, alpha, d]``.
@@ -139,7 +160,8 @@ def growthObjective(z, tvec, ydata, flag1, method1, full_output=False):
     """
     try:
         fitcurve, C = growthIncidenceCurve(z, tvec, flag1, return_cumulative=True)
-        objfunction = growthObjectiveValue(fitcurve, ydata, method1, z[5], z[6])
+        objfunction = growthObjectiveValue(fitcurve, ydata, method1, z[5], z[6],
+                                           condition_on_first=condition_on_first)
     except GrowthPredictError:
         if full_output:
             raise

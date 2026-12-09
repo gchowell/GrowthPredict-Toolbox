@@ -66,11 +66,7 @@ RMSEFS=[]; MSEFS=[]; MAEFS=[]; PIFS=[]; MISFS=[];
 
 if forecastingperiod>0
 
-    dataFperiod=tf2+1:tf2+forecastingperiod;
-    if length(datalatest)<dataFperiod(end)
-        warning("forecasting period is too long to evaluate with available data")
-        return
-    end
+    truth = growthForecastTruth(datalatest,tf2,forecastingperiod);
 
     for forecastingperiod1=1:1:forecastingperiod
         
@@ -82,16 +78,16 @@ if forecastingperiod>0
         
         %yf=curvesforecasts2(tf2+1:end,:);
         
-        datagroundtruth=datalatest;
+
         
-        dataf=datagroundtruth(dataFperiod,2);
+        dataf=truth(1:forecastingperiod1);
         
         
         %plot ground truth data
         %line1=plot(datagroundtruth(1:end-1,1)*DT,datagroundtruth(1:end-1,2),'ko')
         %set(line1,'LineWidth',2)
         
-        max1=max(datagroundtruth(:,2));
+
         
         %axis([timevect2(1) timevect2(end)+7*3 0 max1+max1*0.2])
         
@@ -111,6 +107,7 @@ if forecastingperiod>0
         coverage1=find(dataf>=Lt & dataf<=Ut);
         
         PIf=100*(length(coverage1)./length(dataf));
+        if any(~isfinite(dataf)), PIf=NaN; end
         
         PIFS=[PIFS;[  forecastingperiod1 PIf]];
         

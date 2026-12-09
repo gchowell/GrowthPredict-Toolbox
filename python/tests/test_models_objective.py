@@ -235,7 +235,7 @@ def test_count_adjustment_completes_the_likelihood(method1, alpha, d):
     mu[0] = Y[0]
     fval = growthObjectiveValue(mu, Y, method1, alpha, d)
 
-    adj, info = growthAICcCountAdjustment(method1, Y, 1, alpha, d)
+    adj, info = growthAICcCountAdjustment(method1, Y, 1, alpha, d, conditioned=False)
 
     if method1 == 1:
         full_rest = -float(np.sum(poisson.logpmf(Y[1:], mu[1:])))

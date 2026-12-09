@@ -22,7 +22,7 @@ function [scores,baseline,columns] = forecastScoresByHorizon(data1,datalatest,cu
 %   computeforecastperformance.m), on the same held-out observations.
 %
 %   scores    one row per model and horizon, 2*horizon rows; empty (0-by-11)
-%             without a forecast or when the data do not cover the horizon:
+%             without a forecast. Unverified scores are NaN:
 %      1  model: 0 = flat baseline, 1 = growth model
 %      2  horizon h
 %      3  MAE over forecast steps 1 to h
@@ -59,7 +59,7 @@ end
 tf2 = size(data1,1);
 h = forecastingperiod;
 
-if h<1 || size(datalatest,1)<tf2+h
+if h<1
     return
 end
 
@@ -105,7 +105,7 @@ else
 end
 
 rows = tf2+(1:h);
-truth = datalatest(rows,2);
+truth = growthForecastTruth(datalatest,tf2,h);
 scores = [localBlock(0,MAEFS_base(:,2),MSEFS_base(:,2),PIFS_base(:,2),WISFS_base(:,2),WISFS_base(:,2),wisStepBase,truth,baseline.point,issuedBase); ...
           localBlock(1,MAEFS(:,2),MSEFS(:,2),PIFS(:,2),WISFS(:,2),WISFS_base(:,2),wisStep,truth,median(curvesforecasts1(rows,:),2),issued)];
 

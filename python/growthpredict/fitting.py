@@ -48,10 +48,12 @@ def initialParams(data1, flag1):
     elif flag1 == 4:
         params0 = [0.1, 1, 0.9, s, y1, 1, 1]
     elif flag1 == 5:
-        K_guess = s
-        with np.errstate(all="ignore"):
-            r_guess = 1 - y1 / K_guess  # r = 1 - C0/K
-            a_guess = float(np.float64(r_guess) / np.log(np.float64(K_guess) / np.float64(y1)))  # r/log(K/C0)
+        # A positive seed is needed for the logarithm even when the first
+        # observation is zero and the initial state will be estimated.
+        c_seed = .01 if y1 == 0 else y1
+        k_seed = s - y1 + c_seed
+        r_guess = 1 - c_seed / k_seed
+        a_guess = r_guess / np.log(k_seed / c_seed) if k_seed != c_seed else 1.
         params0 = [r_guess + 0.001, 1, a_guess, s, y1, 1, 1]
     else:
         params0 = [0.1, 0.9, 1, s, y1, 1, 1]
@@ -618,8 +620,10 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         return _localFromT(T, tf)
 
     # Objective in original units.
+    condition_on_first = bool(fixI0 == 1 and LB[4] == UB[4] == I0)
+
     def f(Z):
-        return growthObjective(Z, timevect, ydata, flag1, method1)
+        return growthObjective(Z, timevect, ydata, flag1, method1, condition_on_first=condition_on_first)
 
     def fq(U):
         return f(fromQ(U))
@@ -747,7 +751,8 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     # Final evaluation: fval, fitcurve and residual from ONE call at the returned P.
     # This call raises if the curve cannot be evaluated.
     optimizerFval = fval
-    fval, fitcurve, _ = growthObjective(P, timevect, ydata, flag1, method1, full_output=True)
+    fval, fitcurve, _ = growthObjective(P, timevect, ydata, flag1, method1, full_output=True,
+                                       condition_on_first=condition_on_first)
 
     residual = fitcurve - ydata
 
@@ -809,6 +814,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         UB=UB,
         freeIndex=free,
         nFree=int(nFree),
+        conditionOnFirst=condition_on_first,
         logscaleMask=tf,
         seed=z0,
         objectiveAtSeed=f0,

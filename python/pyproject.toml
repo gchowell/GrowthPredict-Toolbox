@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "growthpredict"
-version = "1.1.1"
+version = "1.1.2"
 description = "Fitting and forecasting growth trajectories with phenomenological growth models (Python port of the GrowthPredict MATLAB toolbox)"
 readme = "README.md"
 license = { text = "GPL-3.0-only" }

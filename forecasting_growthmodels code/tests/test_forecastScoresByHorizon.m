@@ -188,7 +188,9 @@ verifyEmpty(testCase, baseline);
 
 % the series ends before the horizon does
 scores = forecastScoresByHorizon(mpox(1:20, :), mpox(1:22, :), curves1, curves2, 4);
-verifyEqual(testCase, size(scores), [0 11]);
+verifyEqual(testCase, size(scores), [8 11]);
+verifyTrue(testCase, all(isfinite(scores([1 2 5 6],6))));
+verifyTrue(testCase, all(isnan(scores([3 4 7 8],6))));
 
 end
 
