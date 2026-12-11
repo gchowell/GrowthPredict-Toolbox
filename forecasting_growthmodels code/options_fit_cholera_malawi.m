@@ -65,7 +65,7 @@ B = 200;             % Number of bootstrap realizations for parameter uncertaint
 % Growth model types
 EXP  = -1; % Exponential growth
 GGM  = 0;  % Generalized Growth Model (GGM)
-GLM  = 1;  % Logistic Model (GLM)
+GLM  = 1;  % Generalized Logistic Model (GLM)
 GRM  = 2;  % Generalized Richards Model (GRM)
 LM   = 3;  % Linear Model (LM)
 RICH = 4;  % Richards Model

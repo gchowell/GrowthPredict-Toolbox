@@ -52,7 +52,8 @@ Open the trajectory file to see the forecasts beside the four held-out counts (6
 ```python
 names, trajectory = gp.io.readtable(
     "output/Forecast-flag1-1-fixI0-1-method-0-dist-0-tstart-1-calibrationperiod-20-horizon-4-Mpox-cases.csv")
-print(names)                 # ['time', 'data', 'median', 'LB', 'UB']
+print(names)                 # ['time', 'data', 'median', 'LB', 'UB', 'predictive_median', 'model_median',
+                             #  'point_forecast', 'point_score_uses_model_median']
 print(trajectory[-4:])
 ```
 
@@ -122,7 +123,7 @@ The scripts in `forecasting_growthmodels code/legacy` are not ported.
 
 ## Options
 
-An options function takes no input and returns a `gp.Options` object with the settings of the MATLAB options file: `cadfilename1`, `caddisease`, `datatype`, `method1`, `dist1`, `numstartpoints`, `B`, `flag1`, `model_name1`, `fixI0`, `getperformance`, `forecastingperiod`, `windowsize1`, `tstart1` and `tend1`. For the likelihood methods (`method1` = 1, 3, 4 or 5) `dist1` is set to `method1` automatically, as in the MATLAB files. All 19 bundled options files are available under their MATLAB names.
+An options function takes no input and returns a `gp.Options` object with the settings of the MATLAB options file: `cadfilename1`, `caddisease`, `datatype`, `method1`, `dist1`, `numstartpoints`, `B`, `flag1`, `model_name1`, `fixI0`, `getperformance`, `forecastingperiod`, `windowsize1`, `tstart1`, `tend1` and, for forecasts, `baselineWindow`. For the likelihood methods (`method1` = 1, 3, 4 or 5) `dist1` is set to `method1` automatically, as in the MATLAB files. All 19 bundled options files are available under their MATLAB names.
 
 To keep a configuration of your own, write a function that returns a modified copy, and pass it to both the runner and the plotting function:
 
@@ -174,6 +175,7 @@ The models, objectives, parameter bounds, seed, start-point design, bootstrap, s
 | Multi-start | `MultiStart`, Latin hypercube by `lhsdesign` (maximin) | The same start set built in NumPy; every start is run | `startAgreement` is the share of converged starts that reach the best objective. MATLAB computes it over the distinct local solutions that `MultiStart` returns, so the two values can differ. |
 | ODE solver | `ode15s`, RelTol 1e-6, AbsTol 1e-8 | LSODA (`scipy.integrate.odeint`), RelTol 1e-8, AbsTol 1e-10 | At 1e-6 LSODA left the sums of squares of the reference fits off in the fifth digit, so the tolerances are tighter. |
 | Parallel solves | `fitopts.useParallel` | Accepted, runs serially with one warning | None on results. |
+| Linear search scale | `fitopts.logscale = false` | Accepted, but `SLSQP` stops short of the optimum: on the fit to rows 1–20 the sum of squares was 0.4% to 12% above the optimum, depending on the seed | Keep the default log scale in Python. In linear coordinates `r` and `K` lie within 1e-4 of the lower edge of the unit box. |
 | MAT files | Whole workspace | The variables used downstream | See [Outputs](#outputs). |
 | Figures | Font size 24, `figure` numbers assigned by MATLAB for the summary | Font size 18 (`gp.titles.BASE_FONT_SIZE`), summary figure is number 300; powers of ten go into the axis label, e.g. `K (×10⁴)` | Appearance only. |
 
@@ -190,8 +192,8 @@ A runner or plotting function called with a first window beyond the last possibl
 From the `python` folder:
 
 ```bash
-python -m pytest                    # 177 tests, about 3.5 minutes
-python -m pytest -m "not slow"      # 143 tests without the end-to-end runs, about 20 seconds
+python -m pytest                    # 220 tests, about 4 minutes on two cores
+python -m pytest -m "not slow"      # 184 tests without the end-to-end runs, about 30 seconds
 ```
 
 | Test file | What it checks |
@@ -199,6 +201,9 @@ python -m pytest -m "not slow"      # 143 tests without the end-to-end runs, abo
 | `test_getRt.py`, `test_selectRtRows.py`, `test_optionsRt.py`, `test_doublingTime.py`, `test_gompertz.py`, `test_rInterval.py`, `test_parameterTitle.py`, `test_forecastPanelGrid.py`, `test_adjustLastWindowStart.py` | The nine MATLAB test files of `forecasting_growthmodels code/tests`, test for test, with the same reference values and tolerances |
 | `test_models_objective.py` | Closed-form solutions of the exponential, generalized-growth, logistic, Richards and Gompertz models; Poisson and negative-binomial objectives against `scipy.stats`; AICc and parameter counts |
 | `test_fit_model_options.py` | Outputs of `fit_model`, supplied bounds, optimizer settings, bounds of the error model, input checks |
+| `test_inference_and_partial_scores.py` | Count objectives against the probability mass with and without a fixed first observation, the free-parameter count in AICc, extreme negative-binomial shapes, scores when some forecast targets are still pending, an observed zero with an estimated initial state |
+| `test_aicc_labels.py`, `test_issued_wis.py`, `test_benchmark_point_scores.py` | Regressions shared with the MATLAB checks `testAICcLabels`, `testIssuedWIS` and `testBenchmarkPointScores`: AICc components, WIS from the issued quantiles, the cross-toolbox point benchmark |
+| `test_version.py` | One version number in `CITATION.cff`, `pyproject.toml`, the package and the changelog |
 | `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |
 | `test_utils_options.py` | Data loader, cumulative files, moving average, the 19 options functions |
@@ -206,7 +211,7 @@ python -m pytest -m "not slow"      # 143 tests without the end-to-end runs, abo
 
 ### Agreement with the MATLAB toolbox
 
-The port was not run side by side with MATLAB: none was available where it was written. The comparison rests on the reference values in the MATLAB test files, on the MATLAB run recorded in the [validation notes](../docs/validation/README.md), and on the reference port of `fit_model.m` kept there. With MATLAB at hand, comparing `parameters-rollingwindow-*.csv` from the two quick starts is the direct check.
+The port was not run side by side with MATLAB: none was available where it was written. The comparison rests on the reference values in the MATLAB test files, on the MATLAB run recorded in the [validation notes](../docs/validation/README.md), and on the reference port of `fit_model.m` kept there. One later run was compared: for the six-window forecast `Run_Forecasting_GrowthModels(1, 6, 20, 4)` with seed 1, the MATLAB and Python baseline scores are equal and the relative WIS of the model agrees to within 0.01 (see the [changelog](../CHANGELOG.md), v1.1.2). With MATLAB at hand, comparing `parameters-rollingwindow-*.csv` from the two quick starts is the direct check.
 
 U.S. mpox series, GLM unless stated, least squares. "Reference" is the target in the MATLAB test file, or the MATLAB value in the validation notes where marked (M). The Python bootstrap used `B = 1000`.
 

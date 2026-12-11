@@ -26,7 +26,8 @@ function [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fva
 %       fixI0 = 1 the sample size is n - 1 instead of n, so differences
 %       change by a factor (n-1)/n in the fit term and slightly in the
 %       small-sample term; close calls can change order.
-%     * Pass the optimizer nFree as the eighth argument for constrained fits.\n%       The model-based count is retained for calls without bounds information.
+%     * Pass the optimizer nFree as the eighth argument for constrained fits.
+%       The model-based count is retained for calls without bounds information.
 %     * Too few data points is an error at the call site of the runners; here
 %       AICc = Inf with a warning, as before.
 

@@ -95,7 +95,7 @@ plotForecast_GrowthModels(1, 1, 20, 4, opts);
 
 For a fit-only analysis, the options handle is the fourth argument to both functions. A bundled GLM example fits a simulated series with known growth parameters. Other configurations cover cholera and country-specific mpox series. Check the input filename and window settings when adapting an example. [Simulated GLM fit options](forecasting_growthmodels%20code/options_fit_GLM.m) · [Example datasets](forecasting_growthmodels%20code/input)
 
-For a fit of `w` observations in a file with `N` rows, the last possible window starts at row `N - w + 1`. The following examples each fit the last 20 observations of the indicated file. Use the same start row for both window arguments to fit one window.
+For a fit of `w` observations in a file with `N` rows, the last possible window starts at row `N - w + 1`. The following examples each fit the last 20 observations of the indicated file. Use the same start row for both window arguments to fit one window. These three options files keep a window start of row 37, which lies beyond the last possible window of their series. Called without window arguments, the runner prints `incompatible tstart and tend values` and returns, so pass the start row as shown.
 
 | Fit options | Input file | Rows in file | Calibration rows |
 | --- | --- | ---: | --- |
@@ -150,7 +150,7 @@ For likelihood fits, the options functions set `dist1` automatically. For least 
 
 ### Optimization and bootstrap
 
-The optimizer searches the free parameters in scaled coordinates, using a log scale for positive free $r$, $K$ and $\alpha$ by default. For the observed data, `numstartpoints` sets the number of starts distributed across the parameter bounds. The solver adds the initial guess and up to three perturbations of it. The bounds of $r$ depend on the model. When $p$ is estimated (generalized growth, generalized logistic and generalized Richards), $r$ has units of cases$^{1-p}$ per unit time and is searched between $10^{-4}$ and 10 times the largest observation in the window. When $p$ is fixed at 1, $r$ is searched within a factor of 20 of the early slope of log incidence, and if that bound limits the fit the solver retries with wider bounds and retains an improved fit. To set the interval yourself, pass a struct as the last argument of either runner, for example `Run_Fit_GrowthModels(1, 1, 20, [], struct('rBounds', [1e-3 50]))`. [Optimizer](forecasting_growthmodels%20code/fit_model.m)
+The optimizer searches the free parameters in scaled coordinates, using a log scale for positive free $r$, $K$ and $\alpha$ by default. For the observed data, `numstartpoints` sets the number of starts distributed across the parameter bounds. The solver adds the initial guess and up to three perturbations of it. The bounds of $r$ depend on the model. When $p$ is estimated (generalized growth, generalized logistic and generalized Richards), $r$ has units of cases$^{1-p}$ per unit time and is searched between $10^{-4}$ and 10 times the largest observation in the window. For the exponential, logistic and Richards models ($p$ fixed at 1), $r$ is searched within a factor of 20 of the early slope of log incidence, and if that bound limits the fit the solver retries with wider bounds and retains an improved fit. For the Gompertz model, $r$ and $a$ are searched within a factor of 10 of their initial guesses, without a retry. To set the interval yourself, pass a struct as the last argument of either runner, for example `Run_Fit_GrowthModels(1, 1, 20, [], struct('rBounds', [1e-3 50]))`. [Optimizer](forecasting_growthmodels%20code/fit_model.m)
 
 For each window, the runner generates `B` simulated calibration datasets and refits each one using the observed-data estimate and its final bounds. Each refit starts from that estimate, a perturbed copy and one start distributed across the bounds. The 2.5th and 97.5th percentiles of the refitted parameters give the parameter intervals. For prediction, each refitted trajectory supplies 20 additional draws of observation noise. With `fixI0 = 1`, the first value stays fixed. With `fixI0 = 0`, each bootstrap dataset and each noisy trajectory draws its first observation from the fitted observation distribution. When estimating the initial state, only the logistic and Richards families cap its default upper bound at the lower bound for their fitted saturation level.
 
@@ -226,10 +226,10 @@ The runners write results to `output/`. In rolling summaries, `time` is the one-
 | --- | --- |
 | `parameters-rollingwindow-*.csv` | The columns labeled `estimate` contain the **fit to the observed data**. `LB` and `UB` are bootstrap percentile limits. The exported label `K0` denotes $K$. |
 | `diagnostics-rollingwindow-*.csv` | Each window's optimizer agreement statistic (`startAgreement`) and each parameter's bootstrap median, lower- and upper-bound hit fractions, flag for an estimate outside its interval, and flag for a best fit on a bound. |
-| `AICcs-rollingwindow-*.csv` | AICc, its likelihood and penalty components, and the parameter count. |
+| `AICcs-rollingwindow-*.csv` | AICc, its likelihood and penalty components, and the parameter count. See [Interpreting AICc exports](#interpreting-aicc-exports). |
 | `MCSES-rollingwindow-*.csv`, `SCIS-rollingwindow-*.csv` | The bootstrap standard deviation divided by $\sqrt{B}$ (Monte Carlo standard error of the bootstrap mean) and the interval span $\log_{10}(\mathrm{UB}/\mathrm{LB})$, respectively. The log span requires positive limits. |
 | `Fit-*.csv`, `Forecast-*.csv` | Observations, predictive median and 95% prediction limits from the plotting functions. A forecast file contains calibration rows followed by forecast rows. Every forecast row has its target time from the model grid. A future observation is missing until the corresponding count becomes available. |
-| `quantile-fit-*.csv`, `quantile-forecast-*.csv` | 23 predictive quantiles from 0.010 to 0.990. Rows match the trajectory file in order. Use that file or `timevect2` for time labels. |
+| `quantile-fit-*.csv`, `quantile-forecast-*.csv` | 23 predictive quantiles from 0.010 to 0.990. Rows match the trajectory file in order. Use that file or `timevect2` for time labels. When forecast performance is enabled, `plotForecast_GrowthModels` also writes the forecast quantiles a second time as `quantile-flag1-*.csv`. |
 | `performance-calibration-*.csv`, `performance-forecasting-*.csv` | Calibration length or forecast horizon, MAE, MSE, 95% prediction interval coverage and WIS. The performance MAT files also store RMSE and mean interval score. |
 | `performance-forecasting-byHorizon-*.csv`, `performance-forecasting-summary-*.csv` | Forecast scores of the model and of the flat baseline at every horizon, per window and averaged over the windows. See [Scores at each horizon and the baseline](#scores-at-each-horizon-and-the-baseline). |
 | `Forecast-growthModel-*.mat` | One workspace per window, including `P_model1d` (observed-data estimate), `Phatss_model1` (bootstrap parameter draws), `fitDiagnostics_model1d` (optimizer details) and `forecast_model12` (predictive draws). Fit-only filenames have `forecastingperiod-0`. |
@@ -237,6 +237,10 @@ The runners write results to `output/`. In rolling summaries, `time` is the one-
 When reading a parameter interval, first check whether the best fit reached a bound and how often refits reached that same bound. A displayed interval endpoint can reflect an optimizer limit. The runners warn when more than 5% of refits hit either individual bound, when the observed-data estimate lies outside its bootstrap interval, or when `startAgreement` is below 0.5. This last statistic compares the converged local solutions returned by `MultiStart` with the best objective. Fixed parameters have `NaN` bound-hit fractions. [Bound-hit calculation](forecasting_growthmodels%20code/boundHitFractions.m)
 
 The console reports requested, accepted and unresolved bootstrap fits. Acceptance requires a positive exit flag and finite objective. A refit that returns a finite fallback estimate with a nonpositive exit flag still contributes to the summaries. Inspect unresolved counts and warnings before reporting intervals.
+
+### Interpreting AICc exports
+
+The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. Their sum is AICc. The penalty is 2k + 2k(k+1)/(n_eff−k−1), where k counts estimated quantities and n_eff counts informative observations. Compare fits on the same response, observation rows and initial-condition convention. The named columns equal the original first and second components, respectively.
 
 ## Reproduction numbers and doubling times
 
@@ -301,11 +305,21 @@ If plotting cannot find a MAT file, check that the runner and plotter use the sa
 
 Scripts from earlier analyses that the runners and tests do not use are in the code folder's `legacy` folder. [Legacy scripts](forecasting_growthmodels%20code/legacy/README.md)
 
-The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
+The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Six further checks are plain functions that stop with an error when a check fails: two in `tests` and four in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
 
 ```matlab
 results = runtests('tests');
 table(results)
+```
+
+```matlab
+addpath('tests')
+testConditionalFitAndPartialScores
+testGrowthForecastRevisions
+testAICcLabels
+testBenchmarkPointScores
+testIssuedWIS
+testPointForecastMedians
 ```
 
 ## Citation and license
@@ -315,7 +329,3 @@ Chowell, G., Bleichrodt, A., Dahal, S., et al. (2024). GrowthPredict: A toolbox 
 Related methods include Chowell (2017) on fitting dynamic models with quantified uncertainty and Bürger, Chowell and Lara-Díaz (2019) on comparing phenomenological growth models. [Uncertainty primer](https://doi.org/10.1016/j.idm.2017.08.001) · [Growth-model comparison](https://doi.org/10.3934/mbe.2019212)
 
 GrowthPredict is distributed under the GNU General Public License v3.0 only. [License](LICENSE)
-
-## Interpreting AICc exports
-
-The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. Their sum is AICc. The penalty is 2k + 2k(k+1)/(n_eff−k−1), where k counts estimated quantities and n_eff counts informative observations. Compare fits on the same response, observation rows and initial-condition convention. The named columns equal the original first and second components, respectively.

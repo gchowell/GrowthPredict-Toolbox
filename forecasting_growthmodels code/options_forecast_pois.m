@@ -101,7 +101,7 @@ datatype = 'cases';                             % Type of data (e.g., cases, dea
 % 4 - MLE Negative Binomial (VAR = mean + alpha*mean^2)
 % 5 - MLE Negative Binomial (VAR = mean + alpha*mean^d)
 
-method1 = 1; % Default estimation method: Nonlinear least squares (LSQ)
+method1 = 1; % Estimation method: Poisson maximum likelihood
 
 % Error structure options based on method1:
 % 0 - Normal distribution (method1 = 0)
@@ -111,7 +111,7 @@ method1 = 1; % Default estimation method: Nonlinear least squares (LSQ)
 % 4 - MLE Negative Binomial (VAR = mean + alpha*mean^2)
 % 5 - MLE Negative Binomial (VAR = mean + alpha*mean^d)
 
-dist1 = 1; % Default error structure: Normal distribution
+dist1 = 1; % Poisson error structure; set again from method1 below
 switch method1
     case 1
         dist1 = 1; % Poisson error structure

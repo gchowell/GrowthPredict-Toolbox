@@ -66,7 +66,7 @@ B = 300;             % Number of bootstrap realizations used to quantify paramet
 % Growth model options:
 % -1: Exponential growth (EXP)
 %  0: Generalized Growth Model (GGM)
-%  1: Logistic Model (GLM)
+%  1: Generalized Logistic Model (GLM)
 %  2: Generalized Richards Model (GRM)
 %  3: Linear Model (LM)
 %  4: Richards Model (RICH)
@@ -74,7 +74,7 @@ B = 300;             % Number of bootstrap realizations used to quantify paramet
 
 EXP = -1; GGM = 0; GLM = 1; GRM = 2; LM = 3; RICH = 4; GOM = 5;
 
-flag1 = GLM;          % Selected growth model: Logistic Model (GLM).
+flag1 = GLM;          % Selected growth model: Generalized Logistic Model (GLM).
 model_name1 = 'GLM';  % Name of the selected model.
 fixI0 = 1;            % Fix initial value to the first data point (1 = true, 0 = false).
 
