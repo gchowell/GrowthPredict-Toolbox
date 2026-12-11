@@ -8,6 +8,10 @@ One version number covers the MATLAB toolbox and the Python package. It is recor
 
 No change to fitted numbers, intervals or scores.
 
+### Fixed
+
+- **`testPointForecastMedians.m`** stopped with `Invalid syntax for calling function 'mae'` on installations with the Deep Learning Toolbox. Its `mse` and `mae` variables were created inside an `evalc` string, so MATLAB read `mae(:,2)` as a call to the toolbox function of that name. The outputs are now assigned outside the string under other names.
+
 ### Changed
 
 - **Python test of the linear search scale** (`tests/test_fit_model_options.py`). With `fitopts={'logscale': False}` the Python optimizer stops short of the optimum (sum of squares 0.4% to 12% higher on the fit to rows 1–20, depending on the seed), so the test that asked for the optimum within 1% failed on a clean install. The test now checks that the setting is accepted and that the result is finite and not below the optimum. The default log scale is unaffected. `python/README.md` lists the limit under "Differences from MATLAB".
