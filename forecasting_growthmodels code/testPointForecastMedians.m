@@ -11,8 +11,11 @@ assert(isequal(T.predictive_median,[qc(:,12);qf(:,12)]));
 assert(isequal(T.model_median,[6;2;6]));
 assert(isequal(T.point_score_uses_model_median,1*ones(3,1)));
 assert(isequal(T.point_forecast,[6;2;6]));
-evalc('[~,~,~,~,~,~,mse,mae]=computeforecastperformance(cal,obs,model,predictive,2);');
+% Outputs are assigned here, outside the evalc string, and are not named mse or mae:
+% a variable created inside evalc is unknown when MATLAB parses this file, so with the
+% Deep Learning Toolbox installed mae(:,2) was read as a call to its function mae.
+[~,~,~,~,~,~,~,mseF,maeF]=evalc('computeforecastperformance(cal,obs,model,predictive,2)');
 err=obs(2:end,2)-T.point_forecast(2:end);
-assert(max(abs(mae(:,2)-cumsum(abs(err))./(1:2)'))<1e-12);
-assert(max(abs(mse(:,2)-cumsum(err.^2)./(1:2)'))<1e-12);
+assert(max(abs(maeF(:,2)-cumsum(abs(err))./(1:2)'))<1e-12);
+assert(max(abs(mseF(:,2)-cumsum(err.^2)./(1:2)'))<1e-12);
 end
