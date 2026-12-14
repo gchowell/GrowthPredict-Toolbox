@@ -440,14 +440,13 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     end
 
-    seq_doublingtimes % [ith doubling, mean, 95%CI LB, 95%CI UB, prob. i_th doubling]
-
+    % seq_doublingtimes columns: [ith doubling, mean, 95%CI LB, 95%CI UB, prob. i_th doubling]
     % Mean doubling times
     dmean=mean(meandoublingtime,'omitnan'); % trajectories without a doubling are left out
     dLB=quantile(meandoublingtime,0.025);
     dUB=quantile(meandoublingtime,0.975);
 
-    param_doubling=[dmean dLB dUB]
+    param_doubling=[dmean dLB dUB];
 
     % <=============================================================================================>
     % <============================== Save file with doubling time estimates =======================>

@@ -90,6 +90,6 @@ fixI0=1; % Boolean variable indicating whether initial value in the time-series 
 
 windowsize1=20;  % Integer variable indicating the moving window size
 
-tstart1=37; % Integer variable indicating the time point for the start of rolling window analysis
+tstart1=31; % Integer variable indicating the time point for the start of rolling window analysis (v1.2.1: row 31 starts the last 20 observations of this 50-row series; it was 37, beyond the series)
 
-tend1=37;  %Integer variable indicating the time point for the end of the rolling window analysis
+tend1=31;  %Integer variable indicating the time point for the end of the rolling window analysis

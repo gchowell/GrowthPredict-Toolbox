@@ -60,7 +60,7 @@ def test_local_input_folder_and_cumulative_files(tmp_path):
 
 
 def test_every_options_function_names_an_existing_dataset():
-    assert len(FIT_OPTIONS) == 11 and len(FORECAST_OPTIONS) == 8
+    assert len(FIT_OPTIONS) == 12 and len(FORECAST_OPTIONS) == 8
     for name, function in {**FIT_OPTIONS, **FORECAST_OPTIONS}.items():
         opts = function()
         assert isinstance(opts, Options), name
@@ -71,6 +71,23 @@ def test_every_options_function_names_an_existing_dataset():
         assert opts.method1 in (0, 1, 3, 4, 5), name
         if opts.method1 > 0:
             assert opts.dist1 == opts.method1, name
+
+
+def test_shipped_fit_windows_lie_inside_their_series():
+    # v1.2.1: every fit options function runs without window arguments (three of them started at row 37)
+    for name, function in FIT_OPTIONS.items():
+        opts = function()
+        nrows = load_timeseries(opts.cadfilename1)[0].shape[0]
+        assert 1 <= opts.tstart1 <= opts.tend1 and opts.tstart1 + opts.windowsize1 - 1 <= nrows, name
+    assert (gp.options_fit_mpox().tstart1, gp.options_fit_mpoxCDC().tstart1, gp.options_fit_fluAlaska().tstart1) == (13, 13, 31)
+
+
+def test_simulated_series_has_its_own_options_function():
+    new, old = gp.options_fit_simulated(), gp.options_fit_cholera_malawi()
+    assert (new.cadfilename1, new.caddisease) == ("simulated", "simulated")
+    # the earlier name returns what it returned before v1.2.1
+    assert old == new.replace(caddisease="cholera-malawi")
+    assert (old.cadfilename1, old.windowsize1, old.tstart1, old.tend1, old.B, old.numstartpoints) == ("simulated", 7, 1, 80, 200, 20)
 
 
 def test_defaults_of_the_readme_table():

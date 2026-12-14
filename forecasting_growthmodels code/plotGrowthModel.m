@@ -20,7 +20,7 @@ RICH=4; % 4 = Richards
 if exist('flag1_pass','var')==1 & isempty(flag1_pass)==0
     flag1=flag1_pass;
 else
-    'flag1 value is required'
+    disp('flag1 value is required');
     return
 end
 
@@ -39,14 +39,14 @@ switch flag1
         if exist('r_pass','var')==1 & isempty(r_pass)==0
             r1=r_pass;
         else
-            'r value is required for the GGM model'
+            disp('r value is required for the GGM model');
             return
         end
 
         if exist('p_pass','var')==1 & isempty(p_pass)==0
             p1=p_pass;
         else
-            'p value is required for the GGM model'
+            disp('p value is required for the GGM model');
             return
 
         end
@@ -60,21 +60,21 @@ switch flag1
         if exist('r_pass','var')==1 & isempty(r_pass)==0
             r1=r_pass;
         else
-            'r value is required for the GLM model'
+            disp('r value is required for the GLM model');
             return
         end
 
         if exist('p_pass','var')==1 & isempty(p_pass)==0
             p1=p_pass;
         else
-            'p value is required for the GLM model'
+            disp('p value is required for the GLM model');
             return
         end
 
         if exist('K_pass','var')==1 & isempty(K_pass)==0
             K1=K_pass;
         else
-            'K value is required for the GLM model'
+            disp('K value is required for the GLM model');
             return
 
         end
@@ -88,28 +88,28 @@ switch flag1
         if exist('r_pass','var')==1 & isempty(r_pass)==0
             r1=r_pass;
         else
-            'r value is required for the Generalized Richards model'
+            disp('r value is required for the Generalized Richards model');
             return
         end
 
         if exist('p_pass','var')==1 & isempty(p_pass)==0
             p1=p_pass;
         else
-            'p value is required for the GLM model'
+            disp('p value is required for the GLM model');
             return
         end
 
         if exist('a_pass','var')==1 & isempty(a_pass)==0
             a1=a_pass;
         else
-            'a value is required for the Richards model'
+            disp('a value is required for the Richards model');
             return
         end
 
         if exist('K_pass','var')==1 & isempty(K_pass)==0
             K1=K_pass;
         else
-            'K value is required for the Generalized Richards model'
+            disp('K value is required for the Generalized Richards model');
             return
         end
 
@@ -123,14 +123,14 @@ switch flag1
         if exist('r_pass','var')==1 & isempty(r_pass)==0
             r1=r_pass;
         else
-            'r value is required for the LM model'
+            disp('r value is required for the LM model');
             return
         end
 
         if exist('K_pass','var')==1 & isempty(K_pass)==0
             K1=K_pass;
         else
-            'K value is required for the LM model'
+            disp('K value is required for the LM model');
             return
 
         end
@@ -144,21 +144,21 @@ switch flag1
         if exist('r_pass','var')==1 & isempty(r_pass)==0
             r1=r_pass;
         else
-            'r value is required for the Richards model'
+            disp('r value is required for the Richards model');
             return
         end
 
         if exist('a_pass','var')==1 & isempty(a_pass)==0
             a1=a_pass;
         else
-            'a value is required for the Richards model'
+            disp('a value is required for the Richards model');
             return
         end
 
         if exist('K_pass','var')==1 & isempty(K_pass)==0
             K1=K_pass;
         else
-            'K value is required for the Richards model'
+            disp('K value is required for the Richards model');
             return
 
         end
@@ -172,21 +172,21 @@ switch flag1
         if exist('r_pass','var')==1 & isempty(r_pass)==0
             r1=r_pass;
         else
-            'r value is required for the Richards model'
+            disp('r value is required for the Richards model');
             return
         end
 
         if exist('a_pass','var')==1 & isempty(a_pass)==0
             a1=a_pass;
         else
-            'a value is required for the Richards model'
+            disp('a value is required for the Richards model');
             return
         end
 
         if exist('K_pass','var')==1 & isempty(K_pass)==0
             K1=K_pass;
         else
-            'K value is required for the Richards model'
+            disp('K value is required for the Richards model');
             return
 
         end
@@ -205,7 +205,7 @@ end
 if exist('I0_pass','var')==1 & isempty(I0_pass)==0
     I0=I0_pass;
 else
-    'Initial value C(0) is required'
+    disp('Initial value C(0) is required');
     return
 end
 
@@ -216,7 +216,7 @@ end
 if exist('windowsize1_pass','var')==1 & isempty('windowsize1_pass')==0
     windowsize1=windowsize1_pass;
 else
-    'Simulation duration is required'
+    disp('Simulation duration is required');
     return
 end
 

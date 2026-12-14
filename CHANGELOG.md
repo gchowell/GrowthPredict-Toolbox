@@ -4,6 +4,31 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.1 (2026-12-14)
+
+A clean-up release. No fitted number, interval or score changes, so nothing needs to be rerun.
+
+### Fixed
+
+- **Fit options that started beyond their series.** `options_fit_mpox.m` and `options_fit_mpoxCDC.m` start at row 13 and `options_fit_fluAlaska.m` at row 31, the last 20 observations of their series. They kept a start of row 37, so a call without window arguments returned with `incompatible tstart and tend values`. The Python options functions follow.
+- **Coverage of `-0.0` at one step.** The summary over windows recovered the score at step `h` by differencing running means, which leaves rounding error of the order of 1e-14. Where the by-horizon table holds the same score computed directly, `forecastSummaryByHorizon` now uses that value. Affected entries of `performance-forecasting-summary-*.csv` change by that rounding error only.
+- **Time column of the bootstrap data** in `Run_Forecasting_GrowthModels.m` and the Python runner. It was already multiplied by `DT`, and `fit_model` multiplies it again. `DT` is 1 in the runners, so no result changes; the fit runner already passed the raw index.
+- **Console output.** Statements without a closing semicolon no longer display their values: `AICc`, `part1`, `part2`, `numparams`, `nEff`, `WISC_model1`, `WISFS_model1` and `P_model1d` in the runners, the line handles, `seq_doublingtimes` and `param_doubling` in the four plotting functions, `numparams` and `windowsize1` in `options_fit_GRM.m`, and the curve in `plot_growth_illustration.m`. Messages that were bare strings, shown as `ans = '...'`, are displayed with `disp` (`adjusting tend1`, `incompatible tstart and tend values`, and the 20 "value is required" messages of `plotGrowthModel.m`). The values remain in the returned outputs and the exported files.
+
+### Changed
+
+- **`options_fit_simulated.m`** (new) holds the settings that were in `options_fit_cholera_malawi.m`: rolling GLM fits of 7 observations to the bundled series `simulated`, with the output label `simulated`. `options_fit_cholera_malawi.m` remains and returns what it returned before, including the label `cholera-malawi`, so existing scripts and file names are unaffected. Its name described a series that is not distributed with the toolbox. Python has both functions.
+
+### Documentation
+
+- `options_forecast.m`, `options_forecast_nb.m` and `options_forecast_pois.m` described `dist1` under least squares "as weighting". The fit is unweighted for every `dist1`; `dist1` only selects the noise of the bootstrap and of the predictions.
+- `README.md`: the three fit options files run without window arguments; nine plain-function checks.
+- `python/LICENSE`: the licence text now ships with the Python package, as in QuantDiffForecast.
+
+### Added
+
+- **Checks:** `tests/testOptionsAndStepScores.m`, a plain function for MATLAB and GNU Octave, and `python/tests/test_options_and_step_scores.py` with the same numbers; two tests of the options functions in `test_utils_options.py`.
+
 ## v1.2.0 (2026-12-14)
 
 This release aligns GrowthPredict with QuantDiffForecast in the six places where the two toolboxes gave different numbers or behaved differently for the same analysis. QuantDiffForecast is unchanged.

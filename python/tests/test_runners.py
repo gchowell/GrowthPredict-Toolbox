@@ -632,9 +632,9 @@ def test_messages_for_unusable_requests(tmp_path):
             plot=False, verbose=False, return_scores=True)
     assert curves.shape == (24, 2) and np.isnan(scores[:, 3:]).all()
 
-    # first window beyond the last possible one (options_fit_mpox as shipped starts at row 37 of 32)
+    # first window beyond the last possible one (row 37 of 32; the start that options_fit_mpox had before v1.2.1)
     with pytest.warns(gp.GrowthPredictWarning, match="incompatible tstart and tend"):
-        AICcs, curves = gp.Run_Fit_GrowthModels(None, None, None, gp.options_fit_mpox, output_dir=out, plot=False, verbose=False)
+        AICcs, curves = gp.Run_Fit_GrowthModels(37, 37, None, gp.options_fit_mpox, output_dir=out, plot=False, verbose=False)
     assert AICcs.shape == (0, 5)
 
     with pytest.raises(FileNotFoundError):
@@ -827,8 +827,8 @@ def test_last_window_start_beyond_the_series_forecast(tmp_path):
 
 
 def test_nothing_to_plot_when_the_first_window_does_not_fit(tmp_path):
-    # options_fit_mpox as shipped starts at row 37 of a 32-row series: runner and plotting functions
-    # say so and return empty results instead of looking for files.
+    # A start at row 37 of a 32-row series (what options_fit_mpox shipped with before v1.2.1): runner
+    # and plotting functions say so and return empty results instead of looking for files.
     out = str(tmp_path)
     for function, args, shapes in (
         (gp.plotFit_GrowthModels, (gp.options_fit_mpox,), [(0,), (0, 5), (0, 0)]),
@@ -836,7 +836,7 @@ def test_nothing_to_plot_when_the_first_window_does_not_fit(tmp_path):
         (gp.plotRt, (gp.options_fit_mpox, gp.options_Rt), [(0, 4), (0, 0), (0, 0), (0, 5)]),
     ):
         with pytest.warns(gp.GrowthPredictWarning, match="incompatible tstart and tend"):
-            result = function(None, None, None, *args, output_dir=out, verbose=False)
+            result = function(37, 37, None, *args, output_dir=out, verbose=False)
         assert [r.shape for r in result] == shapes
     far = gp.options_forecast().replace(tstart1=40, tend1=45, windowsize1=20, getperformance=0)
     for function, extra, shapes in (

@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.0.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.1.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -95,7 +95,7 @@ plotForecast_GrowthModels(1, 1, 20, 4, opts);
 
 For a fit-only analysis, the options handle is the fourth argument to both functions. A bundled GLM example fits a simulated series with known growth parameters. Other configurations cover cholera and country-specific mpox series. Check the input filename and window settings when adapting an example. [Simulated GLM fit options](forecasting_growthmodels%20code/options_fit_GLM.m) · [Example datasets](forecasting_growthmodels%20code/input)
 
-For a fit of `w` observations in a file with `N` rows, the last possible window starts at row `N - w + 1`. The following examples each fit the last 20 observations of the indicated file. Use the same start row for both window arguments to fit one window. These three options files keep a window start of row 37, which lies beyond the last possible window of their series. Called without window arguments, the runner prints `incompatible tstart and tend values` and returns, so pass the start row as shown.
+For a fit of `w` observations in a file with `N` rows, the last possible window starts at row `N - w + 1`. The following examples each fit the last 20 observations of the indicated file. Use the same start row for both window arguments to fit one window. Since version 1.2.1 these three options files start at the row shown, so they also run without window arguments. Earlier versions kept a start of row 37, beyond the last possible window, and the runner returned with `incompatible tstart and tend values`.
 
 | Fit options | Input file | Rows in file | Calibration rows |
 | --- | --- | ---: | --- |
@@ -308,7 +308,7 @@ If plotting cannot find a MAT file, check that the runner and plotter use the sa
 
 Scripts from earlier analyses that the runners and tests do not use are in the code folder's `legacy` folder. [Legacy scripts](forecasting_growthmodels%20code/legacy/README.md)
 
-The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Eight additional checks are plain functions that raise an error on failure. Four are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
+The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Nine additional checks are plain functions that raise an error on failure. Five are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
 
 ```matlab
 results = runtests('tests');
@@ -321,6 +321,7 @@ testGaussianBootstrapVariance
 testConditionalFitAndPartialScores
 testGrowthForecastRevisions
 testPointForecastAndMCSE
+testOptionsAndStepScores
 testAICcLabels
 testBenchmarkPointScores
 testIssuedWIS

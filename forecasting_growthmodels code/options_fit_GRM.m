@@ -101,8 +101,6 @@ tend1=1;  %Integer variable indicating the time point for the end of the rolling
 
 numparams=get_nparams(method1,dist1,flag1,fixI0);
 
-numparams
-windowsize1
 
 if numparams>=windowsize1
 

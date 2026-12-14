@@ -63,6 +63,7 @@ from .options import (
     options_fit_mpox,
     options_fit_mpoxCDC,
     options_fit_mpoxChile,
+    options_fit_simulated,
     options_fit_stochasticSIR,
     options_forecast,
     options_forecast_cholera,
@@ -103,6 +104,6 @@ from .utils import (
     smooth,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 __all__ = [name for name in dir() if not name.startswith("_")]

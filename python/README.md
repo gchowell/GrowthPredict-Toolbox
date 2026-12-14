@@ -192,8 +192,8 @@ A runner or plotting function called with a first window beyond the last possibl
 From the `python` folder:
 
 ```bash
-python -m pytest                    # 233 tests, about 4 minutes on two cores
-python -m pytest -m "not slow"      # 190 tests without the end-to-end runs, about 30 seconds
+python -m pytest                    # 237 tests, about 4 minutes on two cores
+python -m pytest -m "not slow"      # 194 tests without the end-to-end runs, about 30 seconds
 ```
 
 | Test file | What it checks |
@@ -205,10 +205,11 @@ python -m pytest -m "not slow"      # 190 tests without the end-to-end runs, abo
 | `test_aicc_labels.py`, `test_issued_wis.py`, `test_benchmark_point_scores.py` | Regressions shared with the MATLAB checks `testAICcLabels`, `testIssuedWIS` and `testBenchmarkPointScores`: AICc components, WIS from the issued quantiles, the cross-toolbox point benchmark |
 | `test_gaussian_bootstrap.py` | Gaussian bootstrap scale and AICc in both runners with fixed and estimated initial conditions, a constrained growth rate and a short calibration window |
 | `test_point_forecast_and_mcse.py` | The MATLAB check `testPointForecastAndMCSE` with the same numbers: the point forecast scored by MAE and MSE, the Monte Carlo standard errors of the interval limits, the guarded log span, the AICc sample-size rule; and the choice of local solver |
+| `test_options_and_step_scores.py` | The summary part of the MATLAB check `testOptionsAndStepScores` with the same numbers: the score at one step from the directly computed value, and its fallbacks |
 | `test_version.py` | One version number in `CITATION.cff`, `pyproject.toml`, the package and the changelog |
 | `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |
-| `test_utils_options.py` | Data loader, cumulative files, moving average, the 19 options functions |
+| `test_utils_options.py` | Data loader, cumulative files, moving average, the 20 options functions |
 | `test_runners.py` | Runners and plotting functions end to end: file names, table layouts, the README quick start, every estimation method and model, rolling windows, 16 and 24 windows in one panel figure, a last window start beyond the series, forecasts beyond the data, messages |
 
 ### Agreement with the MATLAB toolbox

@@ -266,12 +266,11 @@ quantilesfs=[];
 if (tend1+windowsize1-1) > length(data(:,1))
 
     tend1= length(data(:,1))-windowsize1+1;
-    'adjusting tend1'
-
+    disp('adjusting tend1');
 end
 
 if tstart1>tend1
- 'incompatible tstart and tend values'
+ disp('incompatible tstart and tend values');
  return
 end
 
@@ -333,7 +332,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     % than k + 2 informative observations: one rule for both runners (v1.2.0).
     fvalAdjustAICc=growthAICcCountAdjustment(method1,data1(:,2),conditioned);
 
-    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree)
+    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree);
 
     AICcs=[AICcs;[i AICc part1 part2 numparams]];
 
@@ -431,8 +430,10 @@ for i=tstart1:1:tend1  %rolling window analysis
         f_model1_sims=[f_model1_sims f_model1_sim];
 
 
-        % Fit model1 to bootstrap data
-        data1=[timevect1 f_model1_sim];
+        % Fit model1 to bootstrap data. The time column is the raw index, as in the fit to
+        % the observed data and in Run_Fit_GrowthModels: fit_model applies DT itself.
+        % (It was timevect1 = DT*index, which would scale time twice for DT other than 1.)
+        data1=[data(t_window,1) f_model1_sim];
 
         %params0=initialParams(data1(:,2),flag1);
         params0=P_model1d;
@@ -485,7 +486,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         [RMSECS_model1 MSECS_model1 MAECS_model1  PICS_model1 MISCS_model1 RMSEFS_model1 MSEFS_model1 MAEFS_model1 PIFS_model1 MISFS_model1]=computeforecastperformance(data1,datalatest,point_model1,forecast_model12,forecastingperiod);
 
-        [WISC_model1,WISFS_model1]=computeWIS(data1,datalatest,forecast_model12,forecastingperiod)
+        [WISC_model1,WISFS_model1]=computeWIS(data1,datalatest,forecast_model12,forecastingperiod);
 
         % store metrics for calibration
         RMSECSS=[RMSECSS;[RMSECS_model1(end,end)]];

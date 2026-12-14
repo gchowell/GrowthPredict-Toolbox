@@ -648,14 +648,22 @@ def forecastSummaryByHorizon(scores, horizon):
                 cov[windowIndex[k], h - 1] = rowsModel[k, 5]
                 wis[windowIndex[k], h - 1] = rowsModel[k, 6]
         step = np.stack([scoresAtStep(a) for a in (mae, cov, wis)], axis=-1)
-        # A later outcome can arrive before an earlier lead. Its individual
-        # score is available even while the running mean is undefined.
+        # Differencing the running means leaves rounding error of the order of 1e-14,
+        # which showed as a coverage of -0.0. Where columns 10 to 12 hold the score
+        # computed directly for step h, and it agrees with the difference, the direct
+        # value is used (v1.2.1). It is also used when a missing earlier outcome
+        # prevents differencing. Other content of those columns is ignored, as before.
         if scores.shape[1] >= 12:
             for row, window in zip(rowsModel, windowIndex):
                 col = int(row[2]) - 1
                 if 0 <= col < horizon:
-                    missing = ~np.isfinite(step[window, col])
-                    step[window, col, missing] = row[9:12][missing]
+                    current = step[window, col]
+                    direct = row[9:12]
+                    missing = ~np.isfinite(current)
+                    with np.errstate(invalid="ignore"):
+                        agrees = np.isfinite(direct) & ~missing & (np.abs(direct - current) <= 1e-8 * np.maximum(1, np.abs(current)))
+                    use = missing | agrees
+                    step[window, col, use] = direct[use]
         leads.append(step)
         maeOf.append(mae)
         covOf.append(cov)

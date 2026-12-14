@@ -227,12 +227,11 @@ quantilesfs=[];
 if (tend1+windowsize1-1) > length(data(:,1))
 
     tend1= length(data(:,1))-windowsize1+1;
-    'adjusting tend'
-
+    disp('adjusting tend1');
 end
 
 if tstart1>tend1
- 'incompatible tstart and tend values'
+ disp('incompatible tstart and tend values');
  return
 end
 
@@ -308,10 +307,6 @@ for i=tstart1:1:tend1  %rolling window analysis
 
 
     [P_model1d,residual_model1, fitcurve_model1d, forecastcurve_model1, timevect2, initialguess,fval,exitflag_model1d,fitDiagnostics_model1d]=fit_model(data1,params0,fixI0,numstartpoints,DT,flag1,0,fitopts);
-
-    P_model1d
-    
-
     %     P_model1d
     %     dist1
     %     plot(timevect1,data1(:,2),'ko')
@@ -333,7 +328,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     % than k + 2 informative observations: one rule for both runners (v1.2.0).
     fvalAdjustAICc=growthAICcCountAdjustment(method1,data1(:,2),conditioned);
 
-    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree)
+    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree);
 
     AICcs=[AICcs;[i AICc part1 part2 numparams]];
 
@@ -500,7 +495,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         [RMSECS_model1 MSECS_model1 MAECS_model1  PICS_model1 MISCS_model1 RMSEFS_model1 MSEFS_model1 MAEFS_model1 PIFS_model1 MISFS_model1]=computeforecastperformance(data1,datalatest,point_model1,forecast_model12,forecastingperiod);
 
-        [WISC_model1,WISFS_model1]=computeWIS(data1,datalatest,forecast_model12,forecastingperiod)
+        [WISC_model1,WISFS_model1]=computeWIS(data1,datalatest,forecast_model12,forecastingperiod);
 
         % store metrics for calibration        
         RMSECSS=[RMSECSS;[RMSECS_model1(end,end)]];
@@ -815,9 +810,6 @@ save(strcat('./output/QuantilesCalibration-growthModel-',cadfilename1,'-flag1-',
 %[i AICc part1 part2 numparams];
 
 T = growthAICcTable(AICcs);
-
-T.Properties.VariableNames
-
 writetable(T,strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 

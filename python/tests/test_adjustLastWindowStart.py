@@ -36,7 +36,7 @@ def test_window_past_the_end_is_moved_back(mpox):
     assert adjustLastWindowStart(14, 20, n) == (13, True)
     assert adjustLastWindowStart(20, 20, n) == (13, True)
 
-    # options_fit_mpox as shipped asks for row 37 of 32: the last window that
+    # options_fit_mpox before v1.2.1 asked for row 37 of 32: the last window that
     # fits starts at row 13, below the first window start of 37.
     assert adjustLastWindowStart(37, 20, n) == (13, True)
 

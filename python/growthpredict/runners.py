@@ -471,7 +471,8 @@ def _run(
             f_model1_sims[:, j] = f_model1_sim
 
             # Fit the model to the bootstrap data
-            data1b = np.column_stack([timevect1, f_model1_sim])
+            # raw time index: fit_model applies DT itself (timevect1 is already DT*index)
+            data1b = np.column_stack([data[t_window, 0], f_model1_sim])
 
             fit_b = fit_model(
                 data1b, P_model1d, fixI0, numstartpoints_boot, DT, flag1, forecastingperiod, fitopts_boot,

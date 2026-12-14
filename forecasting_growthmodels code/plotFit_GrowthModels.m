@@ -337,7 +337,7 @@ for i=tstart1:1:tend1 %rolling window analysis
         % plot model fit
 
         color1=gray(8);
-        line1=plot(timevect1,fit_model1,'color',color1(6,:))
+        line1=plot(timevect1,fit_model1,'color',color1(6,:));
         set(line1,'LineWidth',1)
 
         % compute doubling times
@@ -378,14 +378,13 @@ for i=tstart1:1:tend1 %rolling window analysis
 
         end
 
-        seq_doublingtimes % [ith doubling, mean, 95%CI LB, 95%CI UB, prob. i_th doubling]
-
+        % seq_doublingtimes columns: [ith doubling, mean, 95%CI LB, 95%CI UB, prob. i_th doubling]
         % Mean doubling times
         dmean=mean(meandoublingtime,'omitnan'); % trajectories without a doubling are left out
         dLB=quantile(meandoublingtime,0.025);
         dUB=quantile(meandoublingtime,0.975);
 
-        param_doubling=[dmean dLB dUB]
+        param_doubling=[dmean dLB dUB];
 
         % <=============================================================================================>
         % <============================== Save file with doubling time estimates =======================>
@@ -396,7 +395,7 @@ for i=tstart1:1:tend1 %rolling window analysis
         writetable(T,strcat('./output/doublingtimes-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 
-        line1=plot(timevect2,median1,'r-')
+        line1=plot(timevect2,median1,'r-');
         set(line1,'LineWidth',2)
         hold on
 

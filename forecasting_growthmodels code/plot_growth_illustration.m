@@ -14,7 +14,7 @@ for cc1=1:4
 
     subplot(2,2,cc1)
 
-    curve=plotGrowthModel(flag1s(cc1),0.18,0.9,0.6,10000,1,200)
+    curve=plotGrowthModel(flag1s(cc1),0.18,0.9,0.6,10000,1,200);
 
     text(5,max(curve)-20,strcat('\fontsize{24}',legends(cc1)))
 

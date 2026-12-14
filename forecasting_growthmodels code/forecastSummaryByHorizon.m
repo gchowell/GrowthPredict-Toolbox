@@ -33,6 +33,8 @@ function [summary,columns] = forecastSummaryByHorizon(scores,horizon)
 %     15 MAE at step h alone relative to the baseline, ratio of means
 %
 %   The score at step h alone is recovered from the averages (scoresAtStep.m).
+%   Where columns 10 to 12 of scores hold the same score computed directly, that
+%   value is used, which avoids the rounding error of the difference.
 %   Columns 7, 10, 12 and 15 weigh windows with large counts more (the scores
 %   grow with the counts); columns 8 and 9 weigh every window the same. Values
 %   below 1 (column 9: above 0.5) favour the model. Rolling windows overlap,
@@ -76,7 +78,12 @@ for m = 1:numel(models)
         end
     end
     step = cat(3,scoresAtStep(maeOf{m}),scoresAtStep(covOf{m}),scoresAtStep(wisOf{m}));
-    % Use direct lead scores when a missing earlier outcome prevents differencing.
+    % Differencing the running means, h*average(h) - (h-1)*average(h-1), leaves
+    % rounding error of the order of 1e-14, which showed as a coverage of -0.0.
+    % Where columns 10 to 12 hold the score that forecastScoresByHorizon.m computed
+    % directly for step h, and it agrees with the difference, the direct value is
+    % used (v1.2.1). It is also used when a missing earlier outcome prevents
+    % differencing. Other content of those columns is ignored, as before.
     if size(rowsModel,2) >= 12
         for k = 1:size(rowsModel,1)
             h = rowsModel(k,3);
@@ -84,7 +91,8 @@ for m = 1:numel(models)
                 direct = reshape(rowsModel(k,10:12),1,1,3);
                 current = step(windowIndex(k),h,:);
                 missing = ~isfinite(current);
-                current(missing) = direct(missing);
+                agrees = isfinite(direct) & ~missing & abs(direct-current) <= 1e-8*max(1,abs(current));
+                current(missing | agrees) = direct(missing | agrees);
                 step(windowIndex(k),h,:) = current;
             end
         end

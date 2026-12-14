@@ -64,6 +64,7 @@ __all__ = [
     "options_fit_mpox",
     "options_fit_mpoxCDC",
     "options_fit_mpoxChile",
+    "options_fit_simulated",
     "options_fit_stochasticSIR",
     "options_forecast",
     "options_forecast_HIV",
@@ -227,36 +228,45 @@ def options_fit_cholera():
     )  # fmt: skip
 
 
-def options_fit_cholera_malawi():
-    """Rolling GLM fits of 7 observations to the series ``simulated`` (``options_fit_cholera_malawi.m``)."""
+def options_fit_simulated():
+    """Rolling GLM fits of 7 observations to the bundled series ``simulated`` (``options_fit_simulated.m``)."""
     return Options(
-        cadfilename1="simulated", caddisease="cholera-malawi", datatype="cases", method1=0, dist1=0,
+        cadfilename1="simulated", caddisease="simulated", datatype="cases", method1=0, dist1=0,
         numstartpoints=20, B=200, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=7, tstart1=1, tend1=80,
     )  # fmt: skip
+
+
+def options_fit_cholera_malawi():
+    """Earlier name of :func:`options_fit_simulated` (``options_fit_cholera_malawi.m``).
+
+    It fits the bundled series ``simulated``, not a cholera series, and keeps
+    the output label ``cholera-malawi`` of earlier versions so that file names
+    do not change.
+    """
+    return options_fit_simulated().replace(caddisease="cholera-malawi")
 
 
 def options_fit_fluAlaska():
     """Poisson MLE of the GGM on ``curve1`` (1918 influenza deaths) (``options_fit_fluAlaska.m``).
 
-    The file's own window start (row 37) lies beyond the last possible window
-    of this 50-row series; pass the window explicitly, e.g.
-    ``Run_Fit_GrowthModels(31, 31, 20, options_fit_fluAlaska)``.
+    Fits the last 20 observations of this 50-row series (rows 31-50). Before
+    v1.2.1 the window start was row 37, beyond the last possible window.
     """
     return Options(
         cadfilename1="curve1", caddisease="flu-1918", datatype="deaths", method1=1, dist1=1,
-        numstartpoints=10, B=300, flag1=GGM, model_name1="GGM", fixI0=1, windowsize1=20, tstart1=37, tend1=37,
+        numstartpoints=10, B=300, flag1=GGM, model_name1="GGM", fixI0=1, windowsize1=20, tstart1=31, tend1=31,
     )  # fmt: skip
 
 
 def options_fit_mpox():
     """GLM, least squares, U.S. mpox cases (``options_fit_mpox.m``).
 
-    Pass the window explicitly: the last 20 observations of this 32-row series
-    are ``Run_Fit_GrowthModels(13, 13, 20, options_fit_mpox)``.
+    Fits the last 20 observations of this 32-row series (rows 13-32). Before
+    v1.2.1 the window start was row 37, beyond the last possible window.
     """
     return Options(
         cadfilename1="Most_Recent_Timeseries_US-CDC", caddisease="Mpox", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=20, tstart1=37, tend1=37,
+        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=20, tstart1=13, tend1=13,
     )  # fmt: skip
 
 
@@ -264,7 +274,7 @@ def options_fit_mpoxCDC():
     """GLM, least squares, U.S. mpox cases (``options_fit_mpoxCDC.m``); see :func:`options_fit_mpox`."""
     return Options(
         cadfilename1="Most_Recent_Timeseries_US-CDC", caddisease="Mpox", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=20, tstart1=37, tend1=37,
+        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=20, tstart1=13, tend1=13,
     )  # fmt: skip
 
 
@@ -374,7 +384,7 @@ FIT_OPTIONS = {
     for f in (
         options_fit, options_fit_EXP_cholera, options_fit_GLM, options_fit_GRM, options_fit_cholera,
         options_fit_cholera_malawi, options_fit_fluAlaska, options_fit_mpox, options_fit_mpoxCDC,
-        options_fit_mpoxChile, options_fit_stochasticSIR,
+        options_fit_mpoxChile, options_fit_simulated, options_fit_stochasticSIR,
     )
 }  # fmt: skip
 

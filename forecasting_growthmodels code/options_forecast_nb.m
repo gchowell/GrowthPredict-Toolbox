@@ -51,7 +51,9 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, m
 %%
 % Estimation & error models
 %   The global 'method1' selects the estimator; 'dist1' sets/weights the observation model.
-%     method1 = 0  LSQ with dist1 ∈ {0,1,2} as weighting (Normal / Poisson-like / NegBin-like)
+%     method1 = 0  Unweighted least squares for every dist1. dist1 ∈ {0,1,2} only selects the
+%                  noise of the bootstrap and of the predictions: 0 Normal, 1 Poisson,
+%                  2 negative binomial with var = factor1·mean
 %     method1 = 1  MLE Poisson                          → dist1 := 1 (automatic)
 %     method1 = 3  MLE NegBin: var = mean + α·mean      → dist1 := 3 (automatic)
 %     method1 = 4  MLE NegBin: var = mean + α·mean^2    → dist1 := 4 (automatic)
