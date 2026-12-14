@@ -48,8 +48,9 @@ def test_no_gaussian_residual_degrees_of_freedom(tmp_path):
     np.savetxt(tmp_path / "flu.txt", np.c_[np.arange(6), [4, 5, 5, 7, 9, 10]])
     opts = gp.Options(cadfilename1="flu", caddisease="Influenza", flag1=1,
                       method1=0, dist1=0, fixI0=1, B=4, numstartpoints=2)
-    with pytest.warns(gp.GrowthPredictWarning, match="InsufficientSample"):
-        with pytest.raises(gp.GrowthPredictError, match="GaussianDegreesOfFreedom"):
-            gp.Run_Fit_GrowthModels(1, 1, 4, opts, {"rBounds": [0.001, 1.]},
-                                    input_dir=tmp_path, output_dir=tmp_path,
-                                    rng=np.random.default_rng(1), verbose=False, plot=False)
+    # Since v1.2.0 the run stops at the AICc sample-size rule (k = 4 needs six
+    # informative observations), before the residual variance is formed.
+    with pytest.raises(gp.GrowthPredictError, match="getAICc:tooFewData"):
+        gp.Run_Fit_GrowthModels(1, 1, 4, opts, {"rBounds": [0.001, 1.]},
+                                input_dir=tmp_path, output_dir=tmp_path,
+                                rng=np.random.default_rng(1), verbose=False, plot=False)

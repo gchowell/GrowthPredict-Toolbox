@@ -171,11 +171,11 @@ The models, objectives, parameter bounds, seed, start-point design, bootstrap, s
 | Part | MATLAB | Python | Effect |
 | --- | --- | --- | --- |
 | Random numbers | `rng(1,'twister')` | `gp.rng(1)`, NumPy's generators | A seeded run repeats itself, but not the MATLAB run with the same seed. Estimates agree; bootstrap limits agree within Monte Carlo error. |
-| Local optimizer | `fmincon`, `sqp` | SciPy `SLSQP`, restarted from its end point until the objective stops decreasing | Same optimum on the reference fits (see below). |
+| Local optimizer | `fmincon`, `sqp` | SciPy `SLSQP`, restarted from its end point until the objective stops decreasing. `fitopts={'optimOptions': {'Algorithm': 'L-BFGS-B'}}` selects the solver that the Python port of QuantDiffForecast uses | Same optimum on the reference fits (see below). `SLSQP` stays the default: on 16 fits with the default log scale both solvers came within 0.2% of the best objective, and on the linear scale `L-BFGS-B` was more than 1% above it in 5 of 16 fits against 3 for `SLSQP` ([script](../docs/validation/python/compare_local_solvers.py), [output](../docs/validation/results/local_solvers_output.txt)). `L-BFGS-B` took about 40% less time. |
 | Multi-start | `MultiStart`, Latin hypercube by `lhsdesign` (maximin) | The same start set built in NumPy; every start is run | `startAgreement` is the share of converged starts that reach the best objective. MATLAB computes it over the distinct local solutions that `MultiStart` returns, so the two values can differ. |
 | ODE solver | `ode15s`, RelTol 1e-6, AbsTol 1e-8 | LSODA (`scipy.integrate.odeint`), RelTol 1e-8, AbsTol 1e-10 | At 1e-6 LSODA left the sums of squares of the reference fits off in the fifth digit, so the tolerances are tighter. |
 | Parallel solves | `fitopts.useParallel` | Accepted, runs serially with one warning | None on results. |
-| Linear search scale | `fitopts.logscale = false` | Accepted, but `SLSQP` stops short of the optimum: on the fit to rows 1–20 the sum of squares was 0.4% to 12% above the optimum, depending on the seed | Keep the default log scale in Python. In linear coordinates `r` and `K` lie within 1e-4 of the lower edge of the unit box. |
+| Linear search scale | `fitopts.logscale = false` | Accepted, but `SLSQP` stops short of the optimum: on the fit to rows 1–20 the sum of squares was 0.4% to 12% above the optimum, depending on the seed. `L-BFGS-B` does not close this gap (22% above on the same fit) | Keep the default log scale in Python. In linear coordinates `r` and `K` lie within 1e-4 of the lower edge of the unit box. |
 | MAT files | Whole workspace | The variables used downstream | See [Outputs](#outputs). |
 | Figures | Font size 24, `figure` numbers assigned by MATLAB for the summary | Font size 18 (`gp.titles.BASE_FONT_SIZE`), summary figure is number 300; powers of ten go into the axis label, e.g. `K (×10⁴)` | Appearance only. |
 
@@ -192,8 +192,8 @@ A runner or plotting function called with a first window beyond the last possibl
 From the `python` folder:
 
 ```bash
-python -m pytest                    # 227 tests, about 4 minutes on two cores
-python -m pytest -m "not slow"      # 184 tests without the end-to-end runs, about 30 seconds
+python -m pytest                    # 233 tests, about 4 minutes on two cores
+python -m pytest -m "not slow"      # 190 tests without the end-to-end runs, about 30 seconds
 ```
 
 | Test file | What it checks |
@@ -204,6 +204,7 @@ python -m pytest -m "not slow"      # 184 tests without the end-to-end runs, abo
 | `test_inference_and_partial_scores.py` | Count objectives against the probability mass with and without a fixed first observation, the free-parameter count in AICc, extreme negative-binomial shapes, scores when some forecast targets are still pending, an observed zero with an estimated initial state |
 | `test_aicc_labels.py`, `test_issued_wis.py`, `test_benchmark_point_scores.py` | Regressions shared with the MATLAB checks `testAICcLabels`, `testIssuedWIS` and `testBenchmarkPointScores`: AICc components, WIS from the issued quantiles, the cross-toolbox point benchmark |
 | `test_gaussian_bootstrap.py` | Gaussian bootstrap scale and AICc in both runners with fixed and estimated initial conditions, a constrained growth rate and a short calibration window |
+| `test_point_forecast_and_mcse.py` | The MATLAB check `testPointForecastAndMCSE` with the same numbers: the point forecast scored by MAE and MSE, the Monte Carlo standard errors of the interval limits, the guarded log span, the AICc sample-size rule; and the choice of local solver |
 | `test_version.py` | One version number in `CITATION.cff`, `pyproject.toml`, the package and the changelog |
 | `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |

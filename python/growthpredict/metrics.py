@@ -110,6 +110,71 @@ def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
     return WISC, WISFS, quantilesc1, quantilesf1
 
 
+def pointForecast(curvesforecasts2):
+    """Point forecast used for MAE, MSE and RMSE: the issued predictive median.
+
+    The median across the trajectories with observation noise, set to zero
+    where it is negative. This is the 0.50 quantile written to the quantile
+    files and the convention of QuantDiffForecast. Returns a column (n-by-1).
+    Port of ``growthPointForecast.m``.
+    """
+    c2 = np.atleast_2d(np.asarray(curvesforecasts2, dtype=float))
+    return _clip0(np.median(c2, axis=1)).reshape(-1, 1)
+
+
+def quantileMCSE(Phatss, B2=500, seed=20261030):
+    """Monte Carlo standard error of the reported bootstrap interval.
+
+    Resamples the rows of ``Phatss`` (M-by-d bootstrap estimates) with
+    replacement ``B2`` times, recomputes the 2.5% and 97.5% quantiles and the
+    log width ``log10(q97.5/q2.5)`` of every column, and returns the standard
+    deviation across resamples. No refits are performed, and the resampling
+    uses its own random stream, so the bootstrap draws of later windows are
+    not affected. Columns without spread (fixed parameters) give NaN; the log
+    width is NaN where a quantile is not positive.
+
+    Same calculation as ``quantile_mcse`` of QuantDiffForecast.
+
+    Returns
+    -------
+    mcseLB, mcseUB, mcseSCI : ndarray, length d
+    """
+    Phatss = np.atleast_2d(np.asarray(Phatss, dtype=float))
+    M, d = Phatss.shape
+    mcseLB = np.full(d, np.nan)
+    mcseUB = np.full(d, np.nan)
+    mcseSCI = np.full(d, np.nan)
+    if M < 2 or B2 < 2:
+        return mcseLB, mcseUB, mcseSCI
+    rs = np.random.RandomState(seed)
+    idx = np.minimum(np.ceil(rs.random_sample((B2, M)).T * M).astype(int), M) - 1  # M x B2
+    for k in range(d):
+        x = Phatss[:, k]
+        if np.all(np.isnan(x)) or np.nanmax(x) - np.nanmin(x) == 0:
+            continue
+        q = np.asarray(quantile(x[idx], [0.025, 0.975], axis=0))  # 2 x B2
+        mcseLB[k] = np.std(q[0], ddof=1)
+        mcseUB[k] = np.std(q[1], ddof=1)
+        ok = (q[0] > 0) & (q[1] > 0)
+        if ok.sum() >= 2:
+            mcseSCI[k] = np.std(np.log10(q[1, ok]) - np.log10(q[0, ok]), ddof=1)
+    return mcseLB, mcseUB, mcseSCI
+
+
+def intervalLogWidth(lower, upper):
+    """``log10(upper/lower)`` of an interval; NaN unless both limits are positive.
+
+    Before v1.2.0 a zero lower limit gave ``inf`` and a negative one ``nan``
+    or a complex value in MATLAB. Same rule as ``quantdiffPII``.
+    """
+    lower = np.asarray(lower, dtype=float)
+    upper = np.asarray(upper, dtype=float)
+    out = np.full(np.broadcast(lower, upper).shape, np.nan)
+    ok = (lower > 0) & (upper > 0)
+    out[ok] = np.log10(upper[ok]) - np.log10(lower[ok])
+    return out
+
+
 def computeforecastperformance(data1, datalatest, curvesforecasts1, curvesforecasts2, forecastingperiod):
     """Point errors, coverage of the 95% prediction interval and mean interval score.
 
@@ -122,8 +187,10 @@ def computeforecastperformance(data1, datalatest, curvesforecasts1, curvesforeca
     datalatest : array, N-by-2
         Observations from the start of the window to the end of the series.
     curvesforecasts1 : array
-        Model trajectories of the bootstrap refits (no observation noise);
-        MAE, MSE and RMSE use their median.
+        Point forecast: MAE, MSE and RMSE use the row median of this input.
+        The runners pass one column, the issued predictive median
+        (:func:`pointForecast`), as QuantDiffForecast does. Before v1.2.0 they
+        passed the model trajectories of the bootstrap refits.
     curvesforecasts2 : array
         Trajectories with observation noise; coverage and interval score use them.
     forecastingperiod : int

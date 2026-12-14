@@ -78,8 +78,11 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None, nFree=None):
         Gaussian log-likelihood,
         ``-2 log L = nEff*log(SSE/nEff) + nEff*log(2*pi) + nEff``.
         ``nEff = n - 1`` when ``fixI0 = 1``: the first fitted value equals the
-        first observation by construction. With too few data points AICc is
-        ``inf`` with a warning.
+        first observation by construction. With too few informative data
+        points (``nEff <= k + 1``) the small-sample term is not defined and a
+        ``GrowthPredictError`` (``GrowthPredict:getAICc:tooFewData``) is
+        raised, as in ``getAICc`` of QuantDiffForecast. Before v1.2.0 the
+        function returned ``inf`` with a warning.
     """
     if fvalAdjust is None or np.size(fvalAdjust) == 0:
         fvalAdjust = 0
@@ -93,12 +96,11 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None, nFree=None):
 
     if nEff <= numparams + 1:
 
-        warn(
-            "GrowthPredict:getAICc:InsufficientSample",
-            "AICc is not defined for n=%g informative observations and k=%g; "
-            "returning Inf (requires n>k+1)." % (nEff, numparams),
+        raise GrowthPredictError(
+            "GrowthPredict:getAICc:tooFewData",
+            "AICc needs at least k + 2 informative data points: n = %g, k = %g estimated quantities "
+            "(k must be at most n - 2). Increase the calibration period." % (nEff, numparams),
         )
-        return math.inf, math.nan, math.inf, numparams, nEff
 
     part2 = 2 * numparams + (2 * numparams * (numparams + 1)) / (nEff - numparams - 1)
 

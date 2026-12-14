@@ -9,8 +9,11 @@ function [scores,baseline,columns] = forecastScoresByHorizon(data1,datalatest,cu
 %     data1             observations available at the forecast origin, [time,value]
 %     datalatest        observations from the start of the window to the end
 %                       of the series, [time, value]
-%     curvesforecasts1  model trajectories of the bootstrap refits (no
-%                       observation noise); point errors use their median
+%     curvesforecasts1  point forecast: point errors use the row median of
+%                       this input. The runner passes one column, the issued
+%                       predictive median (growthPointForecast.m); before
+%                       v1.2.0 it passed the model trajectories of the
+%                       bootstrap refits
 %     curvesforecasts2  trajectories with observation noise; coverage and
 %                       WIS use them
 %     forecastingperiod forecast horizon

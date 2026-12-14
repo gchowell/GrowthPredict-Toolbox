@@ -6,5 +6,6 @@ n = min(numel(data),numel(observed));
 data(1:n) = observed(1:n);
 T = table(time,data,predictiveMedian(:),LB(:),UB(:), ...
     'VariableNames',{'time','data','median','LB','UB'});
-T = addForecastMedians(T,modelMedian,true);
+% point_forecast is the issued predictive median (v1.2.0; the model median before).
+T = addForecastMedians(T,modelMedian,false);
 end

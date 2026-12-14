@@ -4,6 +4,33 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.0 (2026-12-14)
+
+This release aligns GrowthPredict with QuantDiffForecast in the six places where the two toolboxes gave different numbers or behaved differently for the same analysis. QuantDiffForecast is unchanged.
+
+### Rerun
+
+- **All MAE, MSE and RMSE**, for calibration and forecasts, including the by-horizon and summary files and the MAE ratios to the baseline. They now score the issued predictive median. WIS, coverage, parameter estimates, intervals and AICc are unchanged by this.
+- **Negative-binomial fits** (`method1 = 3, 4, 5`). The search intervals of `alpha` and `d` changed, and with them the start points. Point estimates of a well-determined fit move only at the precision of the optimizer, and interval limits by their Monte Carlo error, because the refits start from other points. On the three-window mpox forecast with `options_forecast_nb` (B = 100) the estimates of `r`, `p`, `K` and `alpha` changed by at most 0.12%, AICc agreed to four decimals, and the lower limit of `alpha` in the first window moved from 5.33 to 6.26, against a Monte Carlo standard error of 0.97 for that limit. Check the `alpha` and `d` bound-hit columns of your existing `diagnostics-rollingwindow-*.csv`: a fit or a share of refits on the former upper bound will change.
+- Nothing else needs refitting. To obtain the new `MCSES-rollingwindow-*.csv` columns for a saved run, rerun it; plotting a run saved before this version writes `NaN` in the resampled columns.
+
+### Changed
+
+- **Point forecast for MAE, MSE and RMSE.** The runners score the issued predictive median: the median across the trajectories with observation noise, set to zero where negative ([`growthPointForecast.m`](forecasting_growthmodels%20code/growthPointForecast.m), `pointForecast` in Python). They used the median of the model trajectories without observation noise, which stays in the `model_median` column. In the trajectory files `point_forecast` now equals `predictive_median` and `point_score_uses_model_median` is 0. With skewed count noise at low counts the two medians differ, so the scores of the two toolboxes were not comparable.
+- **Bounds of the negative-binomial parameters** in `fit_model`: `alpha` in [1e-8, 1e4] for methods 3, 4 and 5 (was 1e3 for method 3 and 1e5 for methods 4 and 5), and `d` in [0.6, 5] for method 5 (was [0.6, 1e3]). `d` is searched on the linear scale, so with the former interval fewer than 1 in 200 box-wide start points had `d` below 5.
+- **`MCSES-rollingwindow-*.csv`** reports the Monte Carlo standard errors of the reported interval: for each parameter `_MCSE_CI_LB`, `_MCSE_CI_UB` and `_MCSE_SCI`, from 500 resamples of the bootstrap estimates ([`quantileMCSE.m`](forecasting_growthmodels%20code/quantileMCSE.m)), then `M_bootstrap` and `B2_resamples`. The former single column, the standard error of the bootstrap mean, is kept as `_SE_bootmean`; the column names `r MCSE`, `p MCSE`, ... are gone. The resampling has its own random stream, so no other result of a seeded run changes. The file name is unchanged.
+- **`SCIS-rollingwindow-*.csv`**: the log span is `NaN` unless both interval limits are positive ([`growthIntervalLogWidth.m`](forecasting_growthmodels%20code/growthIntervalLogWidth.m)). A zero lower limit gave `Inf`.
+- **AICc with too few observations.** `getAICc` stops with the error `GrowthPredict:getAICc:tooFewData` when a window has fewer than k + 2 informative observations. It returned `Inf` with the warning `GrowthPredict:getAICc:InsufficientSample`, and the run continued. The two runners no longer make their own check of the parameter count against the window length, which used `>` in one runner and `>=` in the other.
+
+### Added
+
+- **Python:** `fitopts={'optimOptions': {'Algorithm': 'L-BFGS-B'}}` selects the local solver of the Python port of QuantDiffForecast. `SLSQP` remains the default because `L-BFGS-B` was not better on the fits compared: see "Differences from MATLAB" in `python/README.md` and [`compare_local_solvers.py`](docs/validation/python/compare_local_solvers.py).
+- **Checks:** `tests/testPointForecastAndMCSE.m`, a plain function that needs no table and no optimizer and runs in MATLAB and in GNU Octave with the statistics package, and `python/tests/test_point_forecast_and_mcse.py` with the same numbers. `testPointForecastMedians.m` expects the new point forecast.
+
+### Not changed
+
+- **`logscale`.** GrowthPredict keeps the log search scale on by default for `r`, `K` and `alpha`. QuantDiffForecast leaves it off unless `params.logscale = true` and then applies it to every coordinate with a positive lower bound. Matching either rule would make the GrowthPredict search worse (`K` on the linear scale, or half of the start points of `p` below 0.1).
+
 ## v1.1.3 (2026-12-14)
 
 ### Rerun

@@ -773,11 +773,6 @@ if method1==3 || method1==4  %save parameter alpha. VAR=mean+alpha*mean; VAR=mea
     rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end) param_alphas(:,1:end)];
     T = array2table(rollparams);
     T.Properties.VariableNames(1:19) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB','alpha estimate','alpha LB','alpha UB'};
-
-    rollparams=[(tstart1:1:tend1)' MCSES(:,1:6)];
-    T2 = array2table(rollparams);
-    T2.Properties.VariableNames(1:7) = {'time','r MCSE','p MCSE','a MCSE','K0 MCSE','I0 MCSE','alpha MCSE'};
-
     rollparams=[(tstart1:1:tend1)' SCIs(:,1:6)];
     T3 = array2table(rollparams);
     T3.Properties.VariableNames(1:7) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI','alpha SCI'};
@@ -788,11 +783,6 @@ elseif method1==5
     rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end) param_alphas(:,1:end) param_ds(:,1:end)];
     T = array2table(rollparams);
     T.Properties.VariableNames(1:22) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB','alpha estimate','alpha LB','alpha UB','d estimate','d LB','d UB'};
-
-    rollparams=[(tstart1:1:tend1)' MCSES(:,1:7)];
-    T2 = array2table(rollparams);
-    T2.Properties.VariableNames(1:8) = {'time','r MCSE','p MCSE','a MCSE','K0 MCSE','I0 MCSE','alpha MCSE','d MCSE'};
-
     rollparams=[(tstart1:1:tend1)' SCIs(:,1:7)];
     T3 = array2table(rollparams);
     T3.Properties.VariableNames(1:8) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI','alpha SCI','d SCI'};
@@ -802,11 +792,6 @@ else
     rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end)];
     T = array2table(rollparams);
     T.Properties.VariableNames(1:16) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB'};
-
-    rollparams=[(tstart1:1:tend1)' MCSES(:,1:5)];
-    T2 = array2table(rollparams);
-    T2.Properties.VariableNames(1:6) = {'time','r MCSE','p MCSE','a MCSE','K0 MCSE','I0 MCSE'};
-
     rollparams=[(tstart1:1:tend1)' SCIs(:,1:5)];
     T3 = array2table(rollparams);
     T3.Properties.VariableNames(1:6) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI'};
@@ -815,6 +800,16 @@ else
 end
 
 writetable(T,strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+
+% Monte Carlo standard errors of the interval limits and of SCI, with the standard
+% error of the bootstrap mean (see growthMCSEColumns.m for the columns).
+% Results saved before v1.2.0 hold only the standard error of the bootstrap mean.
+if ~exist('MCSE_LBs','var')
+    MCSE_LBs=[]; MCSE_UBs=[]; MCSE_SCIs=[]; mcseResamples=[];
+end
+[mcseValues,mcseNames]=growthMCSEColumns((tstart1:1:tend1)',5+(method1==3 || method1==4)+2*(method1==5),MCSE_LBs,MCSE_UBs,MCSE_SCIs,MCSES,M,mcseResamples);
+T2 = array2table(mcseValues);
+T2.Properties.VariableNames = mcseNames;
 
 writetable(T2,strcat('./output/MCSES-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 

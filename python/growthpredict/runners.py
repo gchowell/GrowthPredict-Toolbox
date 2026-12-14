@@ -29,12 +29,19 @@ from .metrics import (
     computeWIS,
     forecastScoresByHorizon,
     forecastSummaryByHorizon,
+    intervalLogWidth,
+    pointForecast,
+    quantileMCSE,
 )
 from .noise import AddErrorStructure, estimatePearsonDispersion
 from .options import options_fit, options_forecast, resolve_options
 from .utils import adjustLastWindowStart, get_rng, load_timeseries, quantile
 
 __all__ = ["Run_Fit_GrowthModels", "Run_Forecasting_GrowthModels"]
+
+# Resamples of the bootstrap estimates behind the Monte Carlo standard errors of the
+# interval limits (B2 = 500 in QuantDiffForecast).
+MCSE_RESAMPLES = 500
 
 _PARAMLABELS = ["r", "p", "a", "K", "I0", "alpha", "d"]
 
@@ -266,7 +273,8 @@ def _run(
         name: []
         for name in (
             "param_rs", "param_as", "param_ps", "param_Ks", "param_I0s", "param_alphas", "param_ds",
-            "MCSES", "SCIs", "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs",
+            "MCSES", "MCSE_LBs", "MCSE_UBs", "MCSE_SCIs", "SCIs",
+            "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs",
             "startAgreements", "bestFitOnBounds", "RMSECSS", "MSECSS", "MAECSS", "PICSS", "MISCSS",
             "RMSEFSS", "MSEFSS", "MAEFSS", "PIFSS", "MISFSS", "WISCSS", "WISFSS", "quantilescs",
             "quantilesfs", "AICcs", "scoresByHorizon",
@@ -340,19 +348,10 @@ def _run(
 
         conditioned = fitDiagnostics_model1d.conditionOnFirst
         numparams = fitDiagnostics_model1d.nFree + int(method1 == 0)
-        if forecast_mode:
-            if numparams >= windowsize1:
-                raise GrowthPredictError(
-                    "GrowthPredict:calibrationPeriod",
-                    "Number of estimated parameters should be smaller than the calibration period. "
-                    "Consider increasing the length of the calibration period.",
-                )
-        elif numparams > windowsize1:
-            raise GrowthPredictError(
-                "GrowthPredict:calibrationPeriod",
-                "Number of estimated parameters should not exceed the length of the calibration period. "
-                "Consider increasing the length of the calibration period.",
-            )
+        # getAICc raises GrowthPredict:getAICc:tooFewData when the window has fewer
+        # than k + 2 informative observations. One rule for both runners (before
+        # v1.2.0 they compared numparams with the window length, with > in one
+        # runner and >= in the other, and a too-short window gave AICc = Inf).
 
         # Count likelihoods: complete fval to the full log-likelihood of the informative
         # observations on the specified observation scale (zero for least squares).
@@ -515,9 +514,15 @@ def _run(
         # <========== Get forecast performance metrics for the model =======================================>
         # <==================================================================================================>
 
+        # Point forecast scored by MAE, MSE and RMSE: the issued predictive median
+        # (median of the trajectories with observation noise, zero where negative),
+        # as in QuantDiffForecast. forecast_model1, the model trajectories without
+        # observation noise, is kept for the model_median column of the trajectory file.
+        point_model1 = pointForecast(forecast_model12)
+
         (RMSECS_model1, MSECS_model1, MAECS_model1, PICS_model1, MISCS_model1,
          RMSEFS_model1, MSEFS_model1, MAEFS_model1, PIFS_model1, MISFS_model1) = computeforecastperformance(
-            data1, datalatest, forecast_model1, forecast_model12, forecastingperiod
+            data1, datalatest, point_model1, forecast_model12, forecastingperiod
         )  # fmt: skip
 
         WISC_model1, WISFS_model1, _, _ = computeWIS(data1, datalatest, forecast_model12, forecastingperiod)
@@ -543,7 +548,7 @@ def _run(
             # Scores of every horizon, next to those of the flat baseline (model 0), which
             # is built from the observations of this window and scored on the same targets.
             scoresByHorizon_model1, _ = forecastScoresByHorizon(
-                data[t_window, :2], datalatest, forecast_model1, forecast_model12, forecastingperiod, baselineWindow
+                data[t_window, :2], datalatest, point_model1, forecast_model12, forecastingperiod, baselineWindow
             )
             if scoresByHorizon_model1.shape[0] > 0:
                 acc["scoresByHorizon"].append(
@@ -632,11 +637,16 @@ def _run(
         acc["startAgreements"].append(fitDiagnostics_model1d.startAgreement)
         acc["bestFitOnBounds"].append(bestFitOnBound.astype(float))
 
+        # Standard error of the bootstrap MEAN (the only column before v1.2.0; kept
+        # for reference). It is not the precision of the reported interval.
         MCSE = (np.std(Phatss_model1, axis=0, ddof=1) if M > 1 else np.zeros(7)) / np.sqrt(M)
 
+        # Monte Carlo standard errors of the reported interval limits and of the log
+        # width, by resampling the bootstrap estimates (as in QuantDiffForecast).
+        MCSE_LB, MCSE_UB, MCSE_SCI = quantileMCSE(Phatss_model1, MCSE_RESAMPLES)
+
         params_ci = np.vstack([param_r, param_p, param_a, param_K, param_I0, param_alpha, param_d])
-        with np.errstate(all="ignore"):
-            SCI = np.log10(params_ci[:, 2] / params_ci[:, 1])
+        SCI = intervalLogWidth(params_ci[:, 1], params_ci[:, 2])
 
         acc["param_rs"].append(param_r)
         acc["param_as"].append(param_a)
@@ -647,6 +657,9 @@ def _run(
         acc["param_ds"].append(param_d)
 
         acc["MCSES"].append(MCSE)
+        acc["MCSE_LBs"].append(MCSE_LB)
+        acc["MCSE_UBs"].append(MCSE_UB)
+        acc["MCSE_SCIs"].append(MCSE_SCI)
         acc["SCIs"].append(SCI)
 
         # <========================================================================================>
@@ -697,6 +710,8 @@ def _run(
             # estimates and diagnostics of this window
             param_r=param_r, param_p=param_p, param_a=param_a, param_K=param_K, param_I0=param_I0,
             param_alpha=param_alpha, param_d=param_d, param_bootmedian=param_bootmedian, MCSE=MCSE, SCI=SCI,
+            MCSE_LB=MCSE_LB, MCSE_UB=MCSE_UB, MCSE_SCI=MCSE_SCI, point_model1=point_model1,
+            B2_resamples=MCSE_RESAMPLES,
             estimOutsideCI=estimOutsideCI, fracLB=fracLB, fracUB=fracUB, bestFitOnBound=bestFitOnBound,
             # performance of this window
             RMSECS_model1=RMSECS_model1, MSECS_model1=MSECS_model1, MAECS_model1=MAECS_model1,
@@ -758,6 +773,8 @@ def _run(
     # <============================== Save the CSV files of the rolling window analysis ====================>
     # <=====================================================================================================>
 
+    summary["M_bootstrap"] = M
+    summary["B2_resamples"] = MCSE_RESAMPLES
     gpio.write_rolling_tables(names, tstart1, tend1, method1, summary)
 
     gpio.write_diagnostics_table(names, tstart1, tend1, summary)

@@ -163,15 +163,17 @@ switch method1
     case 1
         LBe=[0 0];
         UBe=[0 0];
-    case 3
+    case {3,4}
+        % Same interval of alpha as fit_model of QuantDiffForecast (v1.2.0; was
+        % [1e-8, 1e3] for method 3 and [1e-8, 1e5] for method 4).
         LBe=[10^-8 1];
-        UBe=[10^3 1];
-    case 4
-        LBe=[10^-8 1];
-        UBe=[10^5 1];
+        UBe=[10^4 1];
     case 5
-        LBe=[10^-8 0.6]; %d>=1
-        UBe=[10^5 10^3];
+        % alpha as above; d in [0.6, 5] as in QuantDiffForecast (was [0.6, 1e3],
+        % searched on the linear scale, so almost every box-wide start point had
+        % d in the hundreds).
+        LBe=[10^-8 0.6];
+        UBe=[10^4 5];
     otherwise
         error('GrowthPredict:fit_model:UnsupportedMethod', ...
             'method1 = %g is not supported; use 0, 1, 3, 4 or 5.', method1);

@@ -158,8 +158,9 @@ def test_plot_forecast_and_trajectory_table(quick):
     assert traj.shape == (24, 9)
     np.testing.assert_allclose(traj[:, 6], np.median(forecast_model1, axis=1))
     np.testing.assert_allclose(traj[:, 5], np.maximum(traj[:, 2],0))
-    np.testing.assert_array_equal(traj[:, 7], traj[:, 6])
-    assert np.all(traj[:, 8] == 1) and np.any(abs(traj[-4:, 5]-traj[-4:, 6]) > 1e-6)
+    # v1.2.0: the point forecast is the issued predictive median, as in QuantDiffForecast
+    np.testing.assert_array_equal(traj[:, 7], traj[:, 5])
+    assert np.all(traj[:, 8] == 0) and np.any(abs(traj[-4:, 5]-traj[-4:, 6]) > 1e-6)
     score_names, scores = table(out, "performance-forecasting-byHorizon-%s-tstart-1-tend-1-calibrationperiod-20-horizon-4-Mpox-cases.csv" % QUICK)
     scores = scores[scores[:, score_names.index("model")] == 1]
     error = traj[-4:, 1]-traj[-4:, 7]
@@ -311,7 +312,25 @@ def test_rolling_forecasts(rolling):
     assert params[:, 13].tolist() == [14, 16, 34]  # I0 = first observation of each window
     np.testing.assert_allclose(params[0, 1], 1.7302, rtol=0.02)
 
-    for prefix, ncol in (("MCSES-rollingwindow", 6), ("SCIS-rollingwindow", 6), ("diagnostics-rollingwindow", 37),
+    # MCSES: time, four columns for each of r, p, a, K0, I0, then M_bootstrap and B2_resamples
+    mc_names, mc = table(out, "MCSES-rollingwindow-%s-%s" % (QUICK, tail))
+    assert mc_names[:5] == ["time", "r_MCSE_CI_LB", "r_MCSE_CI_UB", "r_MCSE_SCI", "r_SE_bootmean"]
+    assert mc_names[-6:] == ["I0_MCSE_CI_LB", "I0_MCSE_CI_UB", "I0_MCSE_SCI", "I0_SE_bootmean", "M_bootstrap", "B2_resamples"]
+    assert np.all(mc[:, -2] == rolling["opts"].B) and np.all(mc[:, -1] == 500)
+    for i in (1, 2, 3):
+        mat = gpio.load_mat(os.path.join(
+            out, "Forecast-growthModel-Most_Recent_Timeseries_US-CDC.txt-%s-tstart-%d-tend-3-calibrationperiod-20-forecastingperiod-4.mat" % (QUICK, i)))  # fmt: skip
+        Phat = np.asarray(mat["Phatss_model1"], dtype=float)
+        lo, hi, sci = gp.quantileMCSE(Phat, 500)
+        row = mc[i - 1]
+        np.testing.assert_allclose(row[[1, 2, 3]], [lo[0], hi[0], sci[0]], rtol=1e-12)        # r
+        np.testing.assert_allclose(row[4], np.std(Phat[:, 0], ddof=1) / np.sqrt(Phat.shape[0]), rtol=1e-12)
+        assert np.all(np.isfinite(row[[1, 2, 3, 13, 14, 15]])) and np.all(row[[1, 2, 13, 14]] > 0)  # r and K are estimated
+        assert np.all(np.isnan(row[[9, 10, 11, 17, 18, 19]]))  # a and I0 are fixed in this fit
+    sci_names, sci_t = table(out, "SCIS-rollingwindow-%s-%s" % (QUICK, tail))
+    assert not np.any(np.isinf(sci_t)) and np.all(sci_t[:, [1, 4]] > 0)  # r and K: positive finite spans
+
+    for prefix, ncol in (("MCSES-rollingwindow", 23), ("SCIS-rollingwindow", 6), ("diagnostics-rollingwindow", 37),
                          ("performance-calibration", 6), ("performance-forecasting", 6), ("AICcs-rollingwindow", 7)):  # fmt: skip
         _, t = table(out, "%s-%s-%s" % (prefix, QUICK, tail))
         assert t.shape == (3, ncol), prefix
@@ -373,7 +392,9 @@ def test_rolling_scores_by_horizon_and_baseline(rolling, mpox):
         curves2 = np.asarray(mat["forecast_model12"])[20:24]
 
         model = byh[(byh[:, 0] == i) & (byh[:, 1] == 1)]
-        error = np.abs(observed - np.median(curves1, axis=1))
+        # v1.2.0: point errors use the issued predictive median (zero where negative)
+        error = np.abs(observed - np.maximum(np.median(curves2, axis=1), 0))
+        assert np.any(np.abs(np.median(curves1, axis=1) - np.median(curves2, axis=1)) > 1e-6)
         lower = np.maximum(np.quantile(curves2, 0.025, axis=1, method="hazen"), 0)
         upper = np.maximum(np.quantile(curves2, 0.975, axis=1, method="hazen"), 0)
         covered = 100.0 * ((observed >= lower) & (observed <= upper))

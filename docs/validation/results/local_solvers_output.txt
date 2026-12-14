@@ -1,0 +1,42 @@
+mpox     s0  w20 flag1 m0 log=1 | SLSQP gap max 1.29e-07  0.55s | LBFGSB gap max 9.37e-07  1.27s
+mpox     s0  w20 flag1 m0 log=0 | SLSQP gap max 1.11e-01  6.68s | LBFGSB gap max 2.16e-01  1.26s
+mpox     s0  w20 flag1 m3 log=1 | SLSQP gap max 3.79e-12  1.31s | LBFGSB gap max 1.46e-11  1.77s
+mpox     s0  w20 flag1 m3 log=0 | SLSQP gap max 5.03e-07  2.61s | LBFGSB gap max 1.72e-04  2.48s
+mpox     s0  w20 flag2 m0 log=1 | SLSQP gap max 3.17e-07  0.86s | LBFGSB gap max 2.16e-07  1.61s
+mpox     s0  w20 flag2 m0 log=0 | SLSQP gap max 2.23e-01  3.38s | LBFGSB gap max 3.26e+00  2.05s
+mpox     s0  w20 flag2 m3 log=1 | SLSQP gap max 4.65e-11  2.08s | LBFGSB gap max 1.14e-11  2.35s
+mpox     s0  w20 flag2 m3 log=0 | SLSQP gap max 0.00e+00  5.08s | LBFGSB gap max 1.12e-04  2.87s
+mpox     s5  w20 flag1 m0 log=1 | SLSQP gap max 2.81e-07  0.47s | LBFGSB gap max 1.87e-06  0.72s
+mpox     s5  w20 flag1 m0 log=0 | SLSQP gap max 1.85e-04  9.46s | LBFGSB gap max 5.56e-03  1.86s
+mpox     s5  w20 flag1 m3 log=1 | SLSQP gap max 2.85e-11  0.95s | LBFGSB gap max 1.92e-11  1.31s
+mpox     s5  w20 flag1 m3 log=0 | SLSQP gap max 4.12e-07  1.73s | LBFGSB gap max 3.32e-06  2.45s
+mpox     s5  w20 flag2 m0 log=1 | SLSQP gap max 2.58e-04  7.28s | LBFGSB gap max 1.78e-03  2.25s
+mpox     s5  w20 flag2 m0 log=0 | SLSQP gap max 6.35e-02  5.71s | LBFGSB gap max 1.08e-01  1.67s
+mpox     s5  w20 flag2 m3 log=1 | SLSQP gap max 7.31e-08  3.53s | LBFGSB gap max 1.10e-07  2.94s
+mpox     s5  w20 flag2 m3 log=0 | SLSQP gap max 1.32e-05  3.79s | LBFGSB gap max 2.74e-04  3.09s
+flu      s0  w30 flag1 m0 log=1 | SLSQP gap max 8.26e-10  0.49s | LBFGSB gap max 0.00e+00  0.92s
+flu      s0  w30 flag1 m0 log=0 | SLSQP gap max 6.46e-07  3.93s | LBFGSB gap max 2.22e-04  0.98s
+flu      s0  w30 flag1 m3 log=1 | SLSQP gap max 1.19e-11  0.75s | LBFGSB gap max 6.17e-11  1.22s
+flu      s0  w30 flag1 m3 log=0 | SLSQP gap max 1.65e-06  2.27s | LBFGSB gap max 2.49e-06  2.44s
+flu      s0  w30 flag2 m0 log=1 | SLSQP gap max 4.20e-07  0.82s | LBFGSB gap max 7.29e-07  1.37s
+flu      s0  w30 flag2 m0 log=0 | SLSQP gap max 3.35e-04  8.19s | LBFGSB gap max 2.95e-03  1.79s
+flu      s0  w30 flag2 m3 log=1 | SLSQP gap max 1.79e-10  1.69s | LBFGSB gap max 2.18e-09  2.05s
+flu      s0  w30 flag2 m3 log=0 | SLSQP gap max 1.36e-05  5.60s | LBFGSB gap max 3.40e-04  3.82s
+glm_sim  s0  w60 flag1 m0 log=1 | SLSQP gap max 4.61e-07  1.63s | LBFGSB gap max 1.43e-06  1.19s
+glm_sim  s0  w60 flag1 m0 log=0 | SLSQP gap max 0.00e+00  5.85s | LBFGSB gap max 7.09e-02  2.43s
+glm_sim  s0  w60 flag1 m3 log=1 | SLSQP gap max 4.03e-09  1.19s | LBFGSB gap max 1.50e-09  2.11s
+glm_sim  s0  w60 flag1 m3 log=0 | SLSQP gap max 6.85e-04  6.68s | LBFGSB gap max 1.11e-03  3.29s
+glm_sim  s0  w60 flag2 m0 log=1 | SLSQP gap max 2.13e-07  1.10s | LBFGSB gap max 2.30e-07  1.37s
+glm_sim  s0  w60 flag2 m0 log=0 | SLSQP gap max 0.00e+00  4.23s | LBFGSB gap max 2.44e-02  2.07s
+glm_sim  s0  w60 flag2 m3 log=1 | SLSQP gap max 2.54e-08  2.68s | LBFGSB gap max 3.64e-08  2.55s
+glm_sim  s0  w60 flag2 m3 log=0 | SLSQP gap max 5.02e-04  5.75s | LBFGSB gap max 2.24e-04  3.87s
+
+log scale (16 configs x 2 seeds), worst-seed gap above the best objective found:
+  SLSQP     within 1e-6: 15   within 1%: 16   above 1%:  0   worst 0.000258
+  L-BFGS-B  within 1e-6: 13   within 1%: 16   above 1%:  0   worst 0.00178
+
+linear scale (16 configs x 2 seeds), worst-seed gap above the best objective found:
+  SLSQP     within 1e-6:  6   within 1%: 13   above 1%:  3   worst 0.223
+  L-BFGS-B  within 1e-6:  0   within 1%: 11   above 1%:  5   worst 3.26
+
+mean time per fit: SLSQP 3.38s, L-BFGS-B 2.04s

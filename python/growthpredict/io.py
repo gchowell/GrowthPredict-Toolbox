@@ -211,11 +211,26 @@ def write_rolling_tables(names, tstart1, tend1, method1, s):
         header += _triples(label)
     writetable(names.rolling_csv("parameters-rollingwindow", tstart1, tend1), np.hstack([time] + blocks), header)
 
-    writetable(
-        names.rolling_csv("MCSES-rollingwindow", tstart1, tend1),
-        np.hstack([time, s["MCSES"][:, :k]]),
-        ["time"] + ["%s MCSE" % label for label in labels],
-    )
+    # One row per window; for every parameter four columns (as in QuantDiffForecast):
+    #   <p>_MCSE_CI_LB / <p>_MCSE_CI_UB  Monte Carlo SE of the reported 2.5% / 97.5% limits
+    #   <p>_MCSE_SCI                     Monte Carlo SE of the log width log10(UB/LB)
+    #   <p>_SE_bootmean                  std/sqrt(B): SE of the bootstrap MEAN (the only
+    #                                    column before v1.2.0, then named '<p> MCSE')
+    # plus M_bootstrap and B2_resamples. NaN marks a fixed parameter, and every
+    # resampled column of a file saved before v1.2.0.
+    nwin = time.shape[0]
+    missing = np.full((nwin, 7), np.nan)
+    cols, header = [time], ["time"]
+    for j, label in enumerate(labels):
+        for key, suffix in (("MCSE_LBs", "_MCSE_CI_LB"), ("MCSE_UBs", "_MCSE_CI_UB"), ("MCSE_SCIs", "_MCSE_SCI")):
+            cols.append(np.asarray(s.get(key, missing), dtype=float).reshape(nwin, -1)[:, [j]])
+            header.append(label + suffix)
+        cols.append(s["MCSES"][:, [j]])
+        header.append(label + "_SE_bootmean")
+    cols.append(np.full((nwin, 1), float(s.get("M_bootstrap", np.nan))))
+    cols.append(np.full((nwin, 1), float(s.get("B2_resamples", np.nan))))
+    header += ["M_bootstrap", "B2_resamples"]
+    writetable(names.rolling_csv("MCSES-rollingwindow", tstart1, tend1), np.hstack(cols), header)
 
     writetable(
         names.rolling_csv("SCIS-rollingwindow", tstart1, tend1),

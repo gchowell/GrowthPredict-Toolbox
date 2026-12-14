@@ -202,7 +202,12 @@ _DEFAULT_OPTIM = {
     "FiniteDifferenceStepSize": 1e-6,
     "MaxFunctionEvaluations": 20000,
     "MaxIterations": 20000,
+    # Local solver: "SLSQP" or "L-BFGS-B" (the default of the Python port of
+    # QuantDiffForecast). Not an fmincon option; Python only.
+    "Algorithm": "SLSQP",
 }
+
+_ALGORITHMS = ("SLSQP", "L-BFGS-B")
 
 
 def _local_solve(fun, u0, nFree, optim):
@@ -219,6 +224,7 @@ def _local_solve(fun, u0, nFree, optim):
     objective no longer decreases, which is what the step-size test of fmincon
     achieves.
     """
+    algorithm = str(optim.get("Algorithm", "SLSQP")).upper()  # checked in fit_model
     counter = {"n": 0, "best_g": math.inf, "best_u": None}
     maxfev = int(optim["MaxFunctionEvaluations"])
     scale = [1.0]
@@ -239,8 +245,13 @@ def _local_solve(fun, u0, nFree, optim):
     options = {
         "ftol": float(optim["FunctionTolerance"]),
         "eps": float(optim["FiniteDifferenceStepSize"]),
-        "disp": False,
     }
+    if algorithm == "SLSQP":
+        options["disp"] = False
+    else:
+        # Same mapping of the fmincon names as optimizer.py of QuantDiffForecast.
+        options["gtol"] = float(optim["OptimalityTolerance"])
+        options["maxls"] = 30
 
     u = np.minimum(np.maximum(np.asarray(u0, dtype=float).ravel(), 0.0), 1.0)
     exitflag = -2
@@ -251,21 +262,35 @@ def _local_solve(fun, u0, nFree, optim):
                 break
             scale[0] = max(1.0, abs(g_prev))
             options["maxiter"] = int(min(iters_left, 200))
-            res = minimize(counted, u, method="SLSQP", bounds=bounds, options=options)
+            if algorithm == "SLSQP":
+                res = minimize(counted, u, method="SLSQP", bounds=bounds, options=options)
+            else:
+                options["maxfun"] = max(1, maxfev - counter["n"])
+                res = minimize(counted, u, method="L-BFGS-B", bounds=[(0.0, 1.0)] * nFree, options=options)
             iters_left -= int(getattr(res, "nit", 0))
             u_new = np.minimum(np.maximum(np.asarray(res.x, dtype=float), 0.0), 1.0)
             g_new = float(res.fun) * scale[0]
             if not math.isfinite(g_new):
                 break
-            if res.status == 9:
-                exitflag = 0  # iteration limit
-            elif res.success or res.status == 8:
-                # status 8 ('positive directional derivative for linesearch') is how
-                # SLSQP reports that no further descent is possible at the precision
-                # of the finite-difference gradient.
-                exitflag = 1
+            if algorithm == "SLSQP":
+                if res.status == 9:
+                    exitflag = 0  # iteration limit
+                elif res.success or res.status == 8:
+                    # status 8 ('positive directional derivative for linesearch') is how
+                    # SLSQP reports that no further descent is possible at the precision
+                    # of the finite-difference gradient.
+                    exitflag = 1
+                else:
+                    exitflag = -2
+            elif res.status == 0:
+                exitflag = 1  # converged on the function or projected-gradient test
+            elif res.status == 1:
+                exitflag = 0  # iteration or evaluation limit
             else:
-                exitflag = -2
+                # status 2 (abnormal line-search termination) is how L-BFGS-B reports
+                # that no further descent is possible at the precision of the
+                # finite-difference gradient.
+                exitflag = 1
             improved = g_prev - g_new > 1e-8 * max(1.0, abs(g_new))
             if g_new <= g_prev:
                 u = u_new
@@ -427,15 +452,17 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     if method1 == 0 or method1 == 1:
         LBe = [0, 0]
         UBe = [0, 0]
-    elif method1 == 3:
+    elif method1 == 3 or method1 == 4:
+        # Same interval of alpha as fit_model of QuantDiffForecast (v1.2.0; was
+        # [1e-8, 1e3] for method 3 and [1e-8, 1e5] for method 4).
         LBe = [1e-8, 1]
-        UBe = [1e3, 1]
-    elif method1 == 4:
-        LBe = [1e-8, 1]
-        UBe = [1e5, 1]
+        UBe = [1e4, 1]
     elif method1 == 5:
-        LBe = [1e-8, 0.6]  # d>=1
-        UBe = [1e5, 1e3]
+        # alpha as above; d in [0.6, 5] as in QuantDiffForecast (was [0.6, 1e3],
+        # searched on the linear scale, so almost every box-wide start had d in
+        # the hundreds).
+        LBe = [1e-8, 0.6]
+        UBe = [1e4, 5]
     else:
         raise GrowthPredictError(
             "GrowthPredict:fit_model:UnsupportedMethod",
@@ -640,6 +667,11 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     optim = dict(_DEFAULT_OPTIM)
     if fitopts is not None and isinstance(fitopts.get("optimOptions"), dict):
         optim.update(fitopts["optimOptions"])
+    if str(optim.get("Algorithm", "SLSQP")).upper() not in _ALGORITHMS:
+        raise GrowthPredictError(
+            "GrowthPredict:fit_model:Algorithm",
+            "optimOptions['Algorithm'] must be 'SLSQP' or 'L-BFGS-B' (got %r)." % (optim.get("Algorithm"),),
+        )
 
     # <============================================================================>
     # <============================ Start points ==================================>

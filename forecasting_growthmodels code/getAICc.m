@@ -28,8 +28,13 @@ function [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,fixI0,fva
 %       small-sample term; close calls can change order.
 %     * Pass the optimizer nFree as the eighth argument for constrained fits.
 %       The model-based count is retained for calls without bounds information.
-%     * Too few data points is an error at the call site of the runners; here
-%       AICc = Inf with a warning, as before.
+%
+%   Revised v1.2.0: with nEff <= k + 1 the small-sample term is not defined and
+%   the function stops with the error GrowthPredict:getAICc:tooFewData, as
+%   getAICc of QuantDiffForecast does. It used to return AICc = Inf with a
+%   warning, and the two runners compared k with the window length (with > in
+%   one and >= in the other), so a window that was too short for AICc was still
+%   fitted and exported with AICc = Inf.
 
 if nargin < 7 || isempty(fvalAdjust)
     fvalAdjust = 0;
@@ -48,16 +53,11 @@ end
 
 if nEff <= numparams + 1
 
-    AICc = Inf;
-    part1 = NaN;
-    part2 = Inf;
-
-    warning('GrowthPredict:getAICc:InsufficientSample', ...
-        ['AICc is not defined for n=%g informative observations and k=%g; ' ...
-        'returning Inf (requires n>k+1).'], ...
+    error('GrowthPredict:getAICc:tooFewData', ...
+        ['AICc needs at least k + 2 informative data points: n = %g, k = %g estimated quantities ' ...
+        '(k must be at most n - 2). Increase the calibration period.'], ...
         nEff,numparams);
 
-    return
 end
 
 part2=2*numparams + (2*numparams*(numparams+1))/(nEff-numparams-1);

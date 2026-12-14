@@ -110,7 +110,8 @@ def test_input_checks(window):
 
 def test_negative_binomial_bounds_of_the_error_model(window):
     data1, params0 = window
-    for method1, ub_alpha, d_bounds in ((3, 1e3, (1, 1)), (4, 1e5, (1, 1)), (5, 1e5, (0.6, 1e3))):
+    # the intervals of fit_model in QuantDiffForecast (v1.2.0)
+    for method1, ub_alpha, d_bounds in ((3, 1e4, (1, 1)), (4, 1e4, (1, 1)), (5, 1e4, (0.6, 5))):
         res = fit_model(data1, params0, 1, 3, 1, 1, 0, None, method1=method1)
         D = res.fitDiagnostics
         assert D.LB[5] == 1e-8 and D.UB[5] == ub_alpha and (D.LB[6], D.UB[6]) == d_bounds

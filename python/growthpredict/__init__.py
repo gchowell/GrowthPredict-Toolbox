@@ -31,6 +31,9 @@ from .metrics import (
     computeWIS,
     forecastScoresByHorizon,
     forecastSummaryByHorizon,
+    intervalLogWidth,
+    pointForecast,
+    quantileMCSE,
     scoresAtStep,
 )
 from .models import (
@@ -100,6 +103,6 @@ from .utils import (
     smooth,
 )
 
-__version__ = "1.1.3"
+__version__ = "1.2.0"
 
 __all__ = [name for name in dir() if not name.startswith("_")]

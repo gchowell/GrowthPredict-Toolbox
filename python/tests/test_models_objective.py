@@ -220,12 +220,13 @@ def test_aicc_least_squares_is_the_gaussian_likelihood():
 
 def test_aicc_needs_more_points_than_parameters():
     # README: the default GLM fit has k = 4, so it needs at least seven observations
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        assert getAICc(0, 0, 1, 1, 10.0, 6)[0] == math.inf
+    # Since v1.2.0 a shorter window is an error, as in QuantDiffForecast (it returned inf with a warning).
     assert math.isfinite(getAICc(0, 0, 1, 1, 10.0, 7)[0])
-    with pytest.warns(gp.GrowthPredictWarning, match="InsufficientSample"):
+    with pytest.raises(gp.GrowthPredictError) as e:
         getAICc(0, 0, 1, 1, 10.0, 6)
+    assert e.value.identifier == "GrowthPredict:getAICc:tooFewData"
+    with pytest.raises(gp.GrowthPredictError, match="getAICc:tooFewData"):
+        getAICc(3, 3, 1, 1, 10.0, 6, 0, 4)  # optimizer count: nFree = 4, nEff = 5
 
 
 @pytest.mark.parametrize("method1,alpha,d", [(1, 1, 1), (3, 0.7, 1), (4, 0.05, 1), (5, 0.02, 1.8)])

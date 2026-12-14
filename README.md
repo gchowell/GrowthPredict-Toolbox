@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.1.3.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.0.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -160,7 +160,7 @@ For least squares with Gaussian bootstrap noise (`method1 = 0`, `dist1 = 0`), th
 
 The small-sample corrected Akaike information criterion (AICc) uses the Gaussian likelihood with an estimated residual variance for least squares, and the full count likelihood for Poisson and negative-binomial fits. With `fixI0 = 1`, the calculation conditions on the first observation, leaving $n_{\mathrm{eff}}=n-1$ for a window of length $n$. With `fixI0 = 0`, $n_{\mathrm{eff}}=n$ and the estimated initial state counts toward the parameter count $k$.
 
-The fitting objective, including bootstrap refits, omits the first observation when it fixes the initial state. Estimated initial states use all observations. The runners count free coordinates in the fitted parameter bounds and add one residual variance for least squares. A value specified in advance with equal lower and upper bounds adds no parameter. A parameter chosen by fitting these same data still contributes to model complexity. Compare AICc on the same observations, initial-state treatment and likelihood measure. For Gaussian density versus count probability models, compare held-out forecast scores. Lower AICc indicates greater relative support under the chosen likelihood. A finite small-sample correction requires $n_{\mathrm{eff}}>k+1$. For example, the default GLM fit has $k=4$ (three growth parameters and one residual variance), so it needs at least seven observations with a fixed initial state. Historical AICc exports can use an earlier calculation. [AICc calculation](forecasting_growthmodels%20code/getAICc.m) · [Count-likelihood adjustment](forecasting_growthmodels%20code/growthAICcCountAdjustment.m)
+The fitting objective, including bootstrap refits, omits the first observation when it fixes the initial state. Estimated initial states use all observations. The runners count free coordinates in the fitted parameter bounds and add one residual variance for least squares. A value specified in advance with equal lower and upper bounds adds no parameter. A parameter chosen by fitting these same data still contributes to model complexity. Compare AICc on the same observations, initial-state treatment and likelihood measure. For Gaussian density versus count probability models, compare held-out forecast scores. Lower AICc indicates greater relative support under the chosen likelihood. The small-sample correction requires $n_{\mathrm{eff}}>k+1$. For example, the default GLM fit has $k=4$ (three growth parameters and one residual variance), so it needs at least seven observations with a fixed initial state. A shorter window stops the run with the error `GrowthPredict:getAICc:tooFewData`, as in QuantDiffForecast; before version 1.2.0 it was fitted and exported with an AICc of `Inf`. Historical AICc exports can use an earlier calculation. [AICc calculation](forecasting_growthmodels%20code/getAICc.m) · [Count-likelihood adjustment](forecasting_growthmodels%20code/growthAICcCountAdjustment.m)
 
 ## Rolling windows and forecast evaluation
 
@@ -186,7 +186,7 @@ The first window fits rows 1–20 and forecasts rows 21–24. The last fits rows
 
 *Parameter estimates across windows. **Top:** the observed series. **Bottom:** for each window start, the estimate of $r$, $a$, $p$ and $K$ (red circles), its 95% bootstrap interval (blue dashed lines) and a smoothed trend (black dashed line).*
 
-Forecast scores at horizon `h` summarize **all of the first `h` held-out observations**. For example, the four-step MAE averages four absolute errors. MAE and MSE use the median across refitted model trajectories. Coverage of the 95% prediction interval (reported as a percentage) and the weighted interval score (WIS) use trajectories with observation noise. The rolling summary records the full requested horizon for each window. [Point errors and coverage](forecasting_growthmodels%20code/computeforecastperformance.m) · [WIS](forecasting_growthmodels%20code/computeWIS.m)
+Forecast scores at horizon `h` summarize **all of the first `h` held-out observations**. For example, the four-step MAE averages four absolute errors. MAE and MSE use the issued predictive median: the median across the trajectories with observation noise, set to zero where negative. Coverage of the 95% prediction interval (reported as a percentage) and the weighted interval score (WIS) use the same trajectories. The rolling summary records the full requested horizon for each window. [Point errors and coverage](forecasting_growthmodels%20code/computeforecastperformance.m) · [WIS](forecasting_growthmodels%20code/computeWIS.m)
 
 <p align="center">
   <img src="docs/images/forecastPerformance.png" alt="MAE, MSE, 95% prediction-interval coverage and WIS against forecast horizon for the quick-start forecast" width="65%">
@@ -214,7 +214,7 @@ A relative WIS below 1 means the model scored better than the baseline. The rati
 
 ## Outputs and diagnostics
 
-Forecast trajectory CSVs include `predictive_median` (the issued 0.50 quantile after observation noise), `model_median` (before observation noise), and `point_forecast` (the value used for MAE, MSE and RMSE). The numeric flag `point_score_uses_model_median` is 1 for the model median and 0 for the predictive median. This toolbox uses the median of the noise-free trajectories. To reproduce MAE and MSE through lead *h*, take the mean absolute and mean squared differences between `data` and `point_forecast` over forecast rows 1 through *h* after calibration.
+Forecast trajectory CSVs include `predictive_median` (the issued 0.50 quantile after observation noise), `model_median` (before observation noise), and `point_forecast` (the value used for MAE, MSE and RMSE). The numeric flag `point_score_uses_model_median` is 1 for the model median and 0 for the predictive median. Since version 1.2.0 this toolbox uses the issued predictive median, as QuantDiffForecast does, so the flag is 0; earlier versions used the median of the noise-free trajectories, which remains in `model_median`. To reproduce MAE and MSE through lead *h*, take the mean absolute and mean squared differences between `data` and `point_forecast` over forecast rows 1 through *h* after calibration.
 
 For cross-toolbox MAE and MSE, use the [issued-median benchmark](docs/point-benchmark/README.md). It scores all supplied forecast files on the same held-out observations and reports the number of shared targets.
 
@@ -229,7 +229,8 @@ The runners write results to `output/`. In rolling summaries, `time` is the one-
 | `parameters-rollingwindow-*.csv` | The columns labeled `estimate` contain the **fit to the observed data**. `LB` and `UB` are bootstrap percentile limits. The exported label `K0` denotes $K$. |
 | `diagnostics-rollingwindow-*.csv` | Each window's optimizer agreement statistic (`startAgreement`) and each parameter's bootstrap median, lower- and upper-bound hit fractions, flag for an estimate outside its interval, and flag for a best fit on a bound. |
 | `AICcs-rollingwindow-*.csv` | AICc, its likelihood and penalty components, and the parameter count. See [Interpreting AICc exports](#interpreting-aicc-exports). |
-| `MCSES-rollingwindow-*.csv`, `SCIS-rollingwindow-*.csv` | The bootstrap standard deviation divided by $\sqrt{B}$ (Monte Carlo standard error of the bootstrap mean) and the interval span $\log_{10}(\mathrm{UB}/\mathrm{LB})$, respectively. The log span requires positive limits. |
+| `MCSES-rollingwindow-*.csv` | Monte Carlo standard errors of the reported interval, from 500 resamples of the bootstrap estimates of each window. For each parameter: `_MCSE_CI_LB` and `_MCSE_CI_UB` (the 2.5% and 97.5% limits), `_MCSE_SCI` (the log span) and `_SE_bootmean` (the bootstrap standard deviation divided by $\sqrt{B}$, the only column before version 1.2.0). The last two columns give `B` and the number of resamples. Fixed parameters have `NaN`. Compare a limit's standard error with the width of the interval to judge whether `B` is large enough. |
+| `SCIS-rollingwindow-*.csv` | The interval span $\log_{10}(\mathrm{UB}/\mathrm{LB})$. It is `NaN` unless both limits are positive. |
 | `Fit-*.csv`, `Forecast-*.csv` | Observations, predictive median and 95% prediction limits from the plotting functions. A forecast file contains calibration rows followed by forecast rows. Every forecast row has its target time from the model grid. A future observation is missing until the corresponding count becomes available. |
 | `quantile-fit-*.csv`, `quantile-forecast-*.csv` | 23 predictive quantiles from 0.010 to 0.990. Rows match the trajectory file in order. Use that file or `timevect2` for time labels. When forecast performance is enabled, `plotForecast_GrowthModels` also writes the forecast quantiles a second time as `quantile-flag1-*.csv`. |
 | `performance-calibration-*.csv`, `performance-forecasting-*.csv` | Calibration length or forecast horizon, MAE, MSE, 95% prediction interval coverage and WIS. The performance MAT files also store RMSE and mean interval score. |
@@ -307,7 +308,7 @@ If plotting cannot find a MAT file, check that the runner and plotter use the sa
 
 Scripts from earlier analyses that the runners and tests do not use are in the code folder's `legacy` folder. [Legacy scripts](forecasting_growthmodels%20code/legacy/README.md)
 
-The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Seven additional checks are plain functions that raise an error on failure. Three are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
+The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Eight additional checks are plain functions that raise an error on failure. Four are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
 
 ```matlab
 results = runtests('tests');
@@ -319,6 +320,7 @@ addpath('tests')
 testGaussianBootstrapVariance
 testConditionalFitAndPartialScores
 testGrowthForecastRevisions
+testPointForecastAndMCSE
 testAICcLabels
 testBenchmarkPointScores
 testIssuedWIS

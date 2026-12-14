@@ -494,6 +494,13 @@ def _rolling_summary(W):
                 "MCSES", "SCIs"):  # fmt: skip
         a = np.asarray(W.raw[key], dtype=float)
         out[key] = a.reshape(-1, 7 if key in ("MCSES", "SCIs") else 3)
+    # Monte Carlo standard errors of the interval limits (files saved since v1.2.0).
+    for key in ("MCSE_LBs", "MCSE_UBs", "MCSE_SCIs"):
+        if key in W.raw:
+            out[key] = np.asarray(W.raw[key], dtype=float).reshape(-1, 7)
+    out["M_bootstrap"] = W.M
+    if "B2_resamples" in W.raw:
+        out["B2_resamples"] = scalar(W.raw["B2_resamples"])
     for key in ("AICcs",):
         out[key] = np.asarray(W.raw[key], dtype=float).reshape(-1, 5)
     for key in ("MAECSS", "MSECSS", "PICSS", "WISCSS", "RMSECSS", "MISCSS",
@@ -510,8 +517,11 @@ def _forecast_table(W):
     m = min(time.size, W.data_all.size)
     obs[:m] = W.data_all[:m]
     model_median = np.median(W.forecast_model1, axis=1)
-    return np.column_stack([time, obs, median1, LB1, UB1, np.maximum(median1, 0),
-                            model_median, model_median, np.ones(time.size)])
+    # point_forecast is the issued predictive median (QuantDiffForecast convention);
+    # the flag point_score_uses_model_median is 0. Before v1.2.0 it was the model median.
+    predictive_median = np.maximum(median1, 0)
+    return np.column_stack([time, obs, median1, LB1, UB1, predictive_median,
+                            model_median, predictive_median, np.zeros(time.size)])
 
 
 def _performance_figure(num, W, fs):

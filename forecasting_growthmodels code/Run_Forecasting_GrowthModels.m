@@ -230,6 +230,12 @@ param_alphas=[];
 param_ds=[];
 
 MCSES=[];
+% Monte Carlo standard errors of the reported interval limits and of SCI, from
+% mcseResamples resamples of the bootstrap estimates of each window (quantileMCSE.m).
+MCSE_LBs=[];
+MCSE_UBs=[];
+MCSE_SCIs=[];
+mcseResamples=500;
 SCIs=[];
 
 % diagnostics per rolling window (see the block after the parameter estimates)
@@ -323,11 +329,8 @@ for i=tstart1:1:tend1  %rolling window analysis
     conditioned = fitDiagnostics_model1d.conditionOnFirst;
     nFree = fitDiagnostics_model1d.nFree;
     numparams = nFree + (method1 == 0);
-    if numparams>=windowsize1
-
-        error("Number of estimated parameters should be smaller than the calibration period. Consider increasing the length of the calibration period.")
-
-    end
+    % getAICc stops with GrowthPredict:getAICc:tooFewData when the window has fewer
+    % than k + 2 informative observations: one rule for both runners (v1.2.0).
     fvalAdjustAICc=growthAICcCountAdjustment(method1,data1(:,2),conditioned);
 
     [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree)
@@ -469,7 +472,18 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     if 1
 
-        [RMSECS_model1 MSECS_model1 MAECS_model1  PICS_model1 MISCS_model1 RMSEFS_model1 MSEFS_model1 MAEFS_model1 PIFS_model1 MISFS_model1]=computeforecastperformance(data1,datalatest,forecast_model1,forecast_model12,forecastingperiod);
+        % Point forecast scored by MAE, MSE and RMSE: the issued predictive median
+
+        % (median of the trajectories with observation noise, zero where negative), as
+
+        % in QuantDiffForecast. forecast_model1, the model trajectories without
+
+        % observation noise, is kept for the model_median column of the trajectory file.
+
+        point_model1=growthPointForecast(forecast_model12);
+
+
+        [RMSECS_model1 MSECS_model1 MAECS_model1  PICS_model1 MISCS_model1 RMSEFS_model1 MSEFS_model1 MAEFS_model1 PIFS_model1 MISFS_model1]=computeforecastperformance(data1,datalatest,point_model1,forecast_model12,forecastingperiod);
 
         [WISC_model1,WISFS_model1]=computeWIS(data1,datalatest,forecast_model12,forecastingperiod)
 
@@ -495,7 +509,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
             % Scores of every horizon, next to those of the flat baseline (model 0), which
             % is built from the observations of this window and scored on the same targets.
-            [scoresByHorizon_model1,baseline_model1,byHorizonColumns]=forecastScoresByHorizon(data(t_window,1:2),datalatest,forecast_model1,forecast_model12,forecastingperiod,baselineWindow);
+            [scoresByHorizon_model1,baseline_model1,byHorizonColumns]=forecastScoresByHorizon(data(t_window,1:2),datalatest,point_model1,forecast_model12,forecastingperiod,baselineWindow);
 
             scoresByHorizon=[scoresByHorizon;[i+zeros(size(scoresByHorizon_model1,1),1) scoresByHorizon_model1]];
 
@@ -583,10 +597,24 @@ for i=tstart1:1:tend1  %rolling window analysis
     bestFitOnBounds=[bestFitOnBounds; double(bestFitOnBound)];
 
 
-    MCSE=[std(Phatss_model1(:,1))/sqrt(M) std(Phatss_model1(:,2))/sqrt(M) std(Phatss_model1(:,3))/sqrt(M) std(Phatss_model1(:,4))/sqrt(M) std(Phatss_model1(:,5))/sqrt(M) std(Phatss_model1(:,6))/sqrt(M) std(Phatss_model1(:,7))/sqrt(M)];
+    % Standard error of the bootstrap MEAN (the only column before v1.2.0, kept
 
-    SCI=[log10(param_r(3)/param_r(2)) log10(param_p(3)/param_p(2)) log10(param_a(3)/param_a(2)) log10(param_K(3)/param_K(2)) log10(param_I0(3)/param_I0(2)) log10(param_alpha(3)/param_alpha(2)) log10(param_d(3)/param_d(2))];
 
+    % for reference): it is not the precision of the reported interval.
+
+
+    MCSE=std(Phatss_model1,0,1)/sqrt(M);
+
+
+
+    % Monte Carlo standard errors of the interval limits and of SCI.
+
+
+    [MCSE_LB,MCSE_UB,MCSE_SCI]=quantileMCSE(Phatss_model1,mcseResamples);
+    % Span of each interval in decades; NaN unless both limits are positive.
+    param_LBs=[param_r(2) param_p(2) param_a(2) param_K(2) param_I0(2) param_alpha(2) param_d(2)];
+    param_UBs=[param_r(3) param_p(3) param_a(3) param_K(3) param_I0(3) param_alpha(3) param_d(3)];
+    SCI=growthIntervalLogWidth(param_LBs,param_UBs);
     param_rs=[param_rs; param_r];
     param_as=[param_as; param_a];
     param_ps=[param_ps; param_p];
@@ -597,6 +625,15 @@ for i=tstart1:1:tend1  %rolling window analysis
 
 
     MCSES=[MCSES;MCSE];
+
+
+    MCSE_LBs=[MCSE_LBs;MCSE_LB];
+
+
+    MCSE_UBs=[MCSE_UBs;MCSE_UB];
+
+
+    MCSE_SCIs=[MCSE_SCIs;MCSE_SCI];
     SCIs=[SCIs;SCI];
 
     cad1=strcat('r=',num2str(param_r(end,1),2),' (95% CI:',num2str(param_r(end,2),2),',',num2str(param_r(end,3),2),')');
@@ -805,11 +842,6 @@ if method1==3 || method1==4  %save parameter alpha. VAR=mean+alpha*mean; VAR=mea
     rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end) param_alphas(:,1:end)];
     T = array2table(rollparams);
     T.Properties.VariableNames(1:19) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB','alpha estimate','alpha LB','alpha UB'};
-
-    rollparams=[(tstart1:1:tend1)' MCSES(:,1:6)];
-    T2 = array2table(rollparams);
-    T2.Properties.VariableNames(1:7) = {'time','r MCSE','p MCSE','a MCSE','K0 MCSE','I0 MCSE','alpha MCSE'};
-
     rollparams=[(tstart1:1:tend1)' SCIs(:,1:6)];
     T3 = array2table(rollparams);
     T3.Properties.VariableNames(1:7) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI','alpha SCI'};
@@ -820,11 +852,6 @@ elseif method1==5
     rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end) param_alphas(:,1:end) param_ds(:,1:end)];
     T = array2table(rollparams);
     T.Properties.VariableNames(1:22) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB','alpha estimate','alpha LB','alpha UB','d estimate','d LB','d UB'};
-
-    rollparams=[(tstart1:1:tend1)' MCSES(:,1:7)];
-    T2 = array2table(rollparams);
-    T2.Properties.VariableNames(1:8) = {'time','r MCSE','p MCSE','a MCSE','K0 MCSE','I0 MCSE','alpha MCSE','d MCSE'};
-
     rollparams=[(tstart1:1:tend1)' SCIs(:,1:7)];
     T3 = array2table(rollparams);
     T3.Properties.VariableNames(1:8) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI','alpha SCI','d SCI'};
@@ -834,11 +861,6 @@ else
     rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end)];
     T = array2table(rollparams);
     T.Properties.VariableNames(1:16) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB'};
-
-    rollparams=[(tstart1:1:tend1)' MCSES(:,1:5)];
-    T2 = array2table(rollparams);
-    T2.Properties.VariableNames(1:6) = {'time','r MCSE','p MCSE','a MCSE','K0 MCSE','I0 MCSE'};
-
     rollparams=[(tstart1:1:tend1)' SCIs(:,1:5)];
     T3 = array2table(rollparams);
     T3.Properties.VariableNames(1:6) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI'};
@@ -847,6 +869,12 @@ else
 end
 
 writetable(T,strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+
+% Monte Carlo standard errors of the interval limits and of SCI, with the standard
+% error of the bootstrap mean (see growthMCSEColumns.m for the columns).
+[mcseValues,mcseNames]=growthMCSEColumns((tstart1:1:tend1)',5+(method1==3 || method1==4)+2*(method1==5),MCSE_LBs,MCSE_UBs,MCSE_SCIs,MCSES,M,mcseResamples);
+T2 = array2table(mcseValues);
+T2.Properties.VariableNames = mcseNames;
 
 writetable(T2,strcat('./output/MCSES-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
