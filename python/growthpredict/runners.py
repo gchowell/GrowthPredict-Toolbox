@@ -392,9 +392,17 @@ def _run(
 
         elif method1 == 0 and dist1 == 0:  # normal distribution of the error structure
 
-            with np.errstate(all="ignore"):
-                var1 = np.sum((fitcurve_model1d - datac) ** 2) / np.float64(fitcurve_model1d.size - numparams)
-                factor1 = float(np.sqrt(var1))
+            # Only fitted curve parameters consume residual degrees of freedom.
+            # The extra variance parameter belongs to the AICc penalty.
+            residual_df = nEff - fitDiagnostics_model1d.nFree
+            if residual_df <= 0:
+                raise GrowthPredictError(
+                    "GrowthPredict:GaussianDegreesOfFreedom",
+                    "Gaussian bootstrap variance requires more informative observations "
+                    "than free curve parameters. Increase the calibration period.",
+                )
+            var1 = np.sum((fitcurve_model1d - datac) ** 2) / residual_df
+            factor1 = float(np.sqrt(var1))
 
         elif method1 == 1:
 

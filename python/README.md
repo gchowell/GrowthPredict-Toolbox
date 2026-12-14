@@ -192,7 +192,7 @@ A runner or plotting function called with a first window beyond the last possibl
 From the `python` folder:
 
 ```bash
-python -m pytest                    # 220 tests, about 4 minutes on two cores
+python -m pytest                    # 227 tests, about 4 minutes on two cores
 python -m pytest -m "not slow"      # 184 tests without the end-to-end runs, about 30 seconds
 ```
 
@@ -203,6 +203,7 @@ python -m pytest -m "not slow"      # 184 tests without the end-to-end runs, abo
 | `test_fit_model_options.py` | Outputs of `fit_model`, supplied bounds, optimizer settings, bounds of the error model, input checks |
 | `test_inference_and_partial_scores.py` | Count objectives against the probability mass with and without a fixed first observation, the free-parameter count in AICc, extreme negative-binomial shapes, scores when some forecast targets are still pending, an observed zero with an estimated initial state |
 | `test_aicc_labels.py`, `test_issued_wis.py`, `test_benchmark_point_scores.py` | Regressions shared with the MATLAB checks `testAICcLabels`, `testIssuedWIS` and `testBenchmarkPointScores`: AICc components, WIS from the issued quantiles, the cross-toolbox point benchmark |
+| `test_gaussian_bootstrap.py` | Gaussian bootstrap scale and AICc in both runners with fixed and estimated initial conditions, a constrained growth rate and a short calibration window |
 | `test_version.py` | One version number in `CITATION.cff`, `pyproject.toml`, the package and the changelog |
 | `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |

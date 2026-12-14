@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.1.2.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.1.3.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -153,6 +153,8 @@ For likelihood fits, the options functions set `dist1` automatically. For least 
 The optimizer searches the free parameters in scaled coordinates, using a log scale for positive free $r$, $K$ and $\alpha$ by default. For the observed data, `numstartpoints` sets the number of starts distributed across the parameter bounds. The solver adds the initial guess and up to three perturbations of it. The bounds of $r$ depend on the model. When $p$ is estimated (generalized growth, generalized logistic and generalized Richards), $r$ has units of cases$^{1-p}$ per unit time and is searched between $10^{-4}$ and 10 times the largest observation in the window. For the exponential, logistic and Richards models ($p$ fixed at 1), $r$ is searched within a factor of 20 of the early slope of log incidence, and if that bound limits the fit the solver retries with wider bounds and retains an improved fit. For the Gompertz model, $r$ and $a$ are searched within a factor of 10 of their initial guesses, without a retry. To set the interval yourself, pass a struct as the last argument of either runner, for example `Run_Fit_GrowthModels(1, 1, 20, [], struct('rBounds', [1e-3 50]))`. [Optimizer](forecasting_growthmodels%20code/fit_model.m)
 
 For each window, the runner generates `B` simulated calibration datasets and refits each one using the observed-data estimate and its final bounds. Each refit starts from that estimate, a perturbed copy and one start distributed across the bounds. The 2.5th and 97.5th percentiles of the refitted parameters give the parameter intervals. For prediction, each refitted trajectory supplies 20 additional draws of observation noise. With `fixI0 = 1`, the first value stays fixed. With `fixI0 = 0`, each bootstrap dataset and each noisy trajectory draws its first observation from the fitted observation distribution. When estimating the initial state, only the logistic and Richards families cap its default upper bound at the lower bound for their fitted saturation level.
+
+For least squares with Gaussian bootstrap noise (`method1 = 0`, `dist1 = 0`), the saved standard deviation `factor1` is the square root of `SSE / (nEff - nFree)`. Here `nEff` excludes the first observation when it fixes the initial condition, and `nFree` counts only fitted curve parameters. An estimated initial condition counts once. The residual variance counts separately in AICc. See the [Gaussian bootstrap validation](docs/validation/gaussian-bootstrap.md) for examples and instructions on which fits to rerun.
 
 ### Comparing fits with AICc
 
@@ -305,7 +307,7 @@ If plotting cannot find a MAT file, check that the runner and plotter use the sa
 
 Scripts from earlier analyses that the runners and tests do not use are in the code folder's `legacy` folder. [Legacy scripts](forecasting_growthmodels%20code/legacy/README.md)
 
-The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Six further checks are plain functions that stop with an error when a check fails: two in `tests` and four in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
+The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Seven additional checks are plain functions that raise an error on failure. Three are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
 
 ```matlab
 results = runtests('tests');
@@ -314,6 +316,7 @@ table(results)
 
 ```matlab
 addpath('tests')
+testGaussianBootstrapVariance
 testConditionalFitAndPartialScores
 testGrowthForecastRevisions
 testAICcLabels

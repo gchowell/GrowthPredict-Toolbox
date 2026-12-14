@@ -4,13 +4,16 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
-## Unreleased
+## v1.1.3 (2026-12-14)
 
-No change to fitted numbers, intervals or scores.
+### Rerun
+
+Rerun fits and forecasts that used least squares with Gaussian bootstrap noise (`method1 = 0`, `dist1 = 0`) and estimated the initial condition (`fixI0 = 0`). Bootstrap intervals, predictive summaries and scores can change. The original fitted curve and AICc are unchanged. Analyses conditioned on the first observation and other noise models need no rerun for this fix.
 
 ### Fixed
 
-- **`testPointForecastMedians.m`** stopped with `Invalid syntax for calling function 'mae'` on installations with the Deep Learning Toolbox. Its `mse` and `mae` variables were created inside an `evalc` string, so MATLAB read `mae(:,2)` as a call to the toolbox function of that name. The outputs are now assigned outside the string under other names.
+- MATLAB and Python now divide the Gaussian residual sum of squares by `nEff - nFree`. The former denominator counted the variance as an extra fitted curve parameter when estimating the initial condition. Both runners now report an error if no residual degrees of freedom remain. See the [validation results](docs/validation/gaussian-bootstrap.md).
+- **`testPointForecastMedians.m`** stopped with `Invalid syntax for calling function 'mae'` on installations with the Deep Learning Toolbox. Its `mse` and `mae` variables were created inside an `evalc` string, so MATLAB read `mae(:,2)` as a call to the toolbox function of that name. The test now calls the scoring function directly and uses distinct variable names. This also avoids the multi-output form of `evalc` that failed in Octave.
 
 ### Changed
 
@@ -18,7 +21,7 @@ No change to fitted numbers, intervals or scores.
 
 ### Documentation
 
-- `README.md`: the window start of `options_fit_mpox.m`, `options_fit_mpoxCDC.m` and `options_fit_fluAlaska.m`; the interval of `r` and `a` for the Gompertz model; the six plain-function checks and how to run them; `quantile-flag1-*.csv`; the AICc notes moved next to the outputs.
+- `README.md`: the window start of `options_fit_mpox.m`, `options_fit_mpoxCDC.m` and `options_fit_fluAlaska.m`; the interval of `r` and `a` for the Gompertz model; the seven plain-function checks and how to run them; `quantile-flag1-*.csv`; the AICc notes moved next to the outputs.
 - `python/README.md`: current test counts, the test files that were not listed, the nine columns of the forecast trajectory file, `baselineWindow` among the options, the MATLAB comparison of the six-window run.
 - Comments in `options_forecast_pois.m`, `options_forecast_nb.m` and five options files that called GLM the logistic model; a stray `\n` in the help text of `getAICc.m`.
 

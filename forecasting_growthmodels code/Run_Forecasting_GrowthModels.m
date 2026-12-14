@@ -362,7 +362,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     elseif method1==0 & dist1==0 % normal distribution of the error structure
 
-        var1=sum((fitcurve_model1d-datac).^2)./(length(fitcurve_model1d)-numparams); % last revised: 01 June 2022
+        var1 = growthGaussianVariance(fitcurve_model1d - datac, nEff, nFree);
         factor1=sqrt(var1);
 
     elseif method1==1
