@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.1.** Changes by release are in the [changelog](CHANGELOG.md).
+**Local candidate 1.2.2rc1.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -135,6 +135,18 @@ The model evolves a cumulative state $C(t)$. The solver returns interval inciden
 Here $r$ sets the growth scale, $p$ is the growth exponent, $K$ is the saturation level in the logistic and Richards families, and $a$ controls shape or, for Gompertz, the decay of the growth rate. In the Gompertz model $t$ is the time since the first observation of the window, so $r$ is the growth rate at the start of the window; earlier versions used the time labels as they are, which made $r$ depend on where the window starts and limited the fit for later windows. Parameter exports use a common set of columns. Interpret only parameters estimated for the selected model and error distribution.
 
 ## Fitting and uncertainty
+
+### How the saturation level is bounded
+
+For the generalized logistic, generalized Richards, logistic and Richards models (flags 1–4), $K$ is the asymptote of the mean cumulative trajectory. With observation noise, the observed total can exceed $K$. The default `kBoundMode` is `'latent'`. Each fit enforces $K > I_0$ and allows $K$ below the observed total or below 20. This includes bootstrap refits. The other three models are unchanged.
+
+The numerical gap is $10^{-6}$ times the larger of 1 and the lower bound on $I_0$. With a free initial state and overlapping ranges, the solver scales the gap $K-I_0$ within the feasible range at each candidate $I_0$. The default upper search limit on $K$ is 1,000 times the larger of 1 and the sum of absolute observations, capped at one billion. Inspect upper-bound hits, especially in early windows. A narrow interval at a search limit can be misleading.
+
+Supplied `LB` and `UB` are in physical units and intersect the feasible domain. The original fit's box is reused in every refit. Diagnostics record `kBoundMode`, `kGap` and `effectiveLB`. The last field and the bootstrap `bootLB` rows report the effective lower limit at the returned initial state. Estimates and confidence limits remain in counts. A rolling window uses the model's own initial state and time origin.
+
+To reproduce the v1.2.1 lower bound, pass `struct('kBoundMode','legacy')` as the last argument of either runner. For example, use `Run_Fit_GrowthModels(1,1,20,[],struct('kBoundMode','legacy'))`. The legacy floor is the larger of 20 and the sum of absolute observations. Archive the output before changing modes because both use the same filenames. Numerical examples and figures from earlier releases use the legacy rule.
+
+### Model fitting
 
 The options function sets `method1` (the fitting criterion) and `dist1` (the observation noise used in simulations). Here $\mu$ is the fitted incidence, $\alpha$ is dispersion and $d$ is the variance exponent. [Fitting objective](forecasting_growthmodels%20code/growthObjectiveValue.m) · [Observation noise](forecasting_growthmodels%20code/AddErrorStructure.m)
 
@@ -290,7 +302,7 @@ gp.Run_Forecasting_GrowthModels(1, 1, 20, 4)
 gp.plotForecast_GrowthModels(1, 1, 20, 4)
 ```
 
-The port uses SciPy's optimizer and ODE solver in place of `fmincon` and `ode15s`, and NumPy's random-number generators. On the bundled mpox series its fitted parameters meet the reference values of the MATLAB regression tests within the same tolerances. Bootstrap limits agree within Monte Carlo error; a seeded Python run repeats itself, but does not reproduce the MATLAB run with the same seed. The Python README gives the MATLAB-to-Python equivalents, the differences and the comparison with MATLAB. The scripts in the `legacy` folder are not ported. [Python README](python/README.md) · [Python tests](python/tests)
+Historical comparisons in this paragraph use the legacy saturation bound. The port uses SciPy's optimizer and ODE solver in place of `fmincon` and `ode15s`, and NumPy's random-number generators. On the bundled mpox series its fitted parameters meet the reference values of the MATLAB regression tests within the same tolerances. Bootstrap limits agree within Monte Carlo error; a seeded Python run repeats itself, but does not reproduce the MATLAB run with the same seed. The Python README gives the MATLAB-to-Python equivalents, the differences and the comparison with MATLAB. The scripts in the `legacy` folder are not ported. [Python README](python/README.md) · [Python tests](python/tests)
 
 ## Reproducibility and support
 
@@ -308,7 +320,7 @@ If plotting cannot find a MAT file, check that the runner and plotter use the sa
 
 Scripts from earlier analyses that the runners and tests do not use are in the code folder's `legacy` folder. [Legacy scripts](forecasting_growthmodels%20code/legacy/README.md)
 
-The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Nine additional checks are plain functions that raise an error on failure. Five are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
+The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Ten additional checks are plain functions that raise an error on failure. Six are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
 
 ```matlab
 results = runtests('tests');
@@ -317,6 +329,7 @@ table(results)
 
 ```matlab
 addpath('tests')
+testKBounds
 testGaussianBootstrapVariance
 testConditionalFitAndPartialScores
 testGrowthForecastRevisions

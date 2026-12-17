@@ -123,6 +123,20 @@ The scripts in `forecasting_growthmodels code/legacy` are not ported.
 
 ## Options
 
+For flags 1–4 the default `kBoundMode="latent"` keeps the asymptotic mean $K$ above the initial state $I_0$. Noisy totals may exceed $K$. The constraint applies to every candidate and refit. `fitDiagnostics.LB` and `UB` give the common box and `effectiveLB` reports the lower limit at the fitted initial state. See [how the saturation level is bounded](../README.md#how-the-saturation-level-is-bounded).
+
+To compare with v1.2.1, choose distinct output directories. The mode is omitted from filenames.
+
+```python
+import growthpredict as gp
+
+gp.rng(1)
+gp.Run_Forecasting_GrowthModels(1, 1, 20, 4, output_dir="out_latent", plot=False)
+gp.rng(1)
+gp.Run_Forecasting_GrowthModels(1, 1, 20, 4, fitopts_pass={"kBoundMode": "legacy"},
+                                output_dir="out_legacy", plot=False)
+```
+
 An options function takes no input and returns a `gp.Options` object with the settings of the MATLAB options file: `cadfilename1`, `caddisease`, `datatype`, `method1`, `dist1`, `numstartpoints`, `B`, `flag1`, `model_name1`, `fixI0`, `getperformance`, `forecastingperiod`, `windowsize1`, `tstart1`, `tend1` and, for forecasts, `baselineWindow`. For the likelihood methods (`method1` = 1, 3, 4 or 5) `dist1` is set to `method1` automatically, as in the MATLAB files. All 19 bundled options files are available under their MATLAB names.
 
 To keep a configuration of your own, write a function that returns a modified copy, and pass it to both the runner and the plotting function:
@@ -192,14 +206,15 @@ A runner or plotting function called with a first window beyond the last possibl
 From the `python` folder:
 
 ```bash
-python -m pytest                    # 237 tests, about 4 minutes on two cores
-python -m pytest -m "not slow"      # 194 tests without the end-to-end runs, about 30 seconds
+python -m pytest                    # full suite
+python -m pytest -m "not slow"      # exclude slow tests
 ```
 
 | Test file | What it checks |
 | --- | --- |
 | `test_getRt.py`, `test_selectRtRows.py`, `test_optionsRt.py`, `test_doublingTime.py`, `test_gompertz.py`, `test_rInterval.py`, `test_parameterTitle.py`, `test_forecastPanelGrid.py`, `test_adjustLastWindowStart.py` | The nine MATLAB test files of `forecasting_growthmodels code/tests`, test for test, with the same reference values and tolerances |
 | `test_models_objective.py` | Closed-form solutions of the exponential, generalized-growth, logistic, Richards and Gompertz models; Poisson and negative-binomial objectives against `scipy.stats`; AICc and parameter counts |
+| `test_K_bounds.py` | Physical bounds and starting points, fixed or estimated initial states, Poisson regressions and intervals exported by the runner in both modes |
 | `test_fit_model_options.py` | Outputs of `fit_model`, supplied bounds, optimizer settings, bounds of the error model, input checks |
 | `test_inference_and_partial_scores.py` | Count objectives against the probability mass with and without a fixed first observation, the free-parameter count in AICc, extreme negative-binomial shapes, scores when some forecast targets are still pending, an observed zero with an estimated initial state |
 | `test_aicc_labels.py`, `test_issued_wis.py`, `test_benchmark_point_scores.py` | Regressions shared with the MATLAB checks `testAICcLabels`, `testIssuedWIS` and `testBenchmarkPointScores`: AICc components, WIS from the issued quantiles, the cross-toolbox point benchmark |
@@ -213,6 +228,8 @@ python -m pytest -m "not slow"      # 194 tests without the end-to-end runs, abo
 | `test_runners.py` | Runners and plotting functions end to end: file names, table layouts, the README quick start, every estimation method and model, rolling windows, 16 and 24 windows in one panel figure, a last window start beyond the series, forecasts beyond the data, messages |
 
 ### Agreement with the MATLAB toolbox
+
+The historical reference values below use the legacy saturation bound. With the new default, some bootstrap trajectories in rows 13–32 never reach the doubling threshold. The regression suite checks the fraction and interpolated crossing times against the trajectories, and retains the original reference in legacy mode.
 
 The port was not run side by side with MATLAB: none was available where it was written. The comparison rests on the reference values in the MATLAB test files, on the MATLAB run recorded in the [validation notes](../docs/validation/README.md), and on the reference port of `fit_model.m` kept there. One later run was compared: for the six-window forecast `Run_Forecasting_GrowthModels(1, 6, 20, 4)` with seed 1, the MATLAB and Python baseline scores are equal and the relative WIS of the model agrees to within 0.01 (see the [changelog](../CHANGELOG.md), v1.1.2). With MATLAB at hand, comparing `parameters-rollingwindow-*.csv` from the two quick starts is the direct check.
 

@@ -205,14 +205,16 @@ def test_same_seed_same_results(tmp_path):
 # ---------------------------------------------------------------- fit only, reproduction number, doubling times
 
 
-@pytest.fixture(scope="module")
-def last20(tmp_path_factory):
+@pytest.fixture(scope="module", params=["latent", "legacy"])
+def last20(tmp_path_factory, request):
     """README: 'Run_Fit_GrowthModels(13, 13, 20, @options_fit_mpoxCDC)', the last 20 observations (100 replicates)."""
     out = str(tmp_path_factory.mktemp("last20"))
     gp.rng(1)
     opts = gp.options_fit_mpoxCDC().replace(B=100)
-    AICcs, fit_model1 = run_quiet(gp.Run_Fit_GrowthModels, 13, 13, 20, opts, output_dir=out, plot=False)
-    return dict(out=out, opts=opts, AICcs=AICcs, fit_model1=fit_model1)
+    mode = request.param
+    fitopts = {} if mode == "latent" else {"kBoundMode": mode}
+    AICcs, fit_model1 = run_quiet(gp.Run_Fit_GrowthModels, 13, 13, 20, opts, fitopts, output_dir=out, plot=False)
+    return dict(out=out, opts=opts, AICcs=AICcs, fit_model1=fit_model1, mode=mode)
 
 
 def test_fit_of_the_last_20_observations(last20):
@@ -235,11 +237,23 @@ def test_plot_fit_tables(last20, mpox):
     assert plt.get_fignums() == [114]  # 101 + window start
     np.testing.assert_allclose(fit_model1, last20["fit_model1"])
 
-    # MATLAB: doubling time of rows 13-32, count of the series: 15.61 (13.44, 17.32), reached by 100%
+    # Independently count threshold crossings from the fitted trajectories.
+    prior = mpox[:12, 1].sum()
+    cumulative = prior + np.cumsum(np.maximum(fit_model1, 0), axis=0)
+    targets = 2 * cumulative[0]
+    reached = cumulative[-1] >= targets
     assert seq_doublingtimes.shape == (1, 5)
-    assert seq_doublingtimes[0, 0] == 1 and seq_doublingtimes[0, 4] == 1.0
-    np.testing.assert_allclose(seq_doublingtimes[0, 1], 15.61, rtol=0.04)
-    assert 12.3 < seq_doublingtimes[0, 2] < 14.8 and 16.3 < seq_doublingtimes[0, 3] < 18.6
+    assert seq_doublingtimes[0, 0] == 1 and seq_doublingtimes[0, 4] == reached.mean()
+    if last20["mode"] == "legacy":
+        # Original MATLAB reference for rows 13-32.
+        assert seq_doublingtimes[0, 4] == 1.0
+        np.testing.assert_allclose(seq_doublingtimes[0, 1], 15.61, rtol=0.04)
+        assert 12.3 < seq_doublingtimes[0, 2] < 14.8 and 16.3 < seq_doublingtimes[0, 3] < 18.6
+    else:
+        assert 0 < reached.mean() < 1
+        times = [np.interp(targets[j], cumulative[:, j], np.arange(20)) for j in np.flatnonzero(reached)]
+        expected = [np.mean(times), *np.quantile(times, [0.025, 0.975], method="hazen")]
+        np.testing.assert_allclose(seq_doublingtimes[0, 1:4], expected)
     np.testing.assert_allclose(param_doubling[0], seq_doublingtimes[0, 1])
 
     names, fit = table(out, "Fit-flag1-1-tstart-13-fixI0-1-method-0-dist-0-calibrationperiod-20-horizon-0-Mpox-cases.csv")

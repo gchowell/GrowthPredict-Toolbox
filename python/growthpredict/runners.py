@@ -483,7 +483,9 @@ def _run(
             forecastcurve_model1 = fit_b.forecastcurve
             timevect2 = fit_b.timevect2
 
-            bootLB[j, :] = fit_b.fitDiagnostics.LB
+            # Diagnostics use the K floor at this refit's I0. Subsequent
+            # refits still receive the unchanged physical parameter box.
+            bootLB[j, :] = fit_b.fitDiagnostics.effectiveLB
             bootUB[j, :] = fit_b.fitDiagnostics.UB
             acceptedBootstrap += int(fit_b.flagg > 0 and np.isfinite(fit_b.fval))
 

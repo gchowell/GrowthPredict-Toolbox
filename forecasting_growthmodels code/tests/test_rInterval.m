@@ -142,6 +142,15 @@ verifyEqual(testCase, diagnostics.UB(1), 10, 'RelTol', 1e-12);
 verifyLessThanOrEqual(testCase, P(1), 10*(1 + 1e-9));
 verifyTrue(testCase, diagnostics.atUB(1));
 verifyFalse(testCase, diagnostics.rBoundsWidened);
+verifyLessThan(testCase, P(4), sum(testCase.TestData.data(13:32,2)));
+verifyEqual(testCase, fval, 7.023e5, 'RelTol', 0.03);
+
+% Preserve the 1.2.1 reference with the original floor on K.
+fitopts.kBoundMode = 'legacy';
+[P, fval, diagnostics] = localFit(testCase, 13, 20, 1, fitopts);
+verifyLessThanOrEqual(testCase, P(1), 10*(1 + 1e-9));
+verifyTrue(testCase, diagnostics.atUB(1));
+verifyFalse(testCase, diagnostics.rBoundsWidened);
 verifyEqual(testCase, fval, 9.51e5, 'RelTol', 0.03);
 
 end

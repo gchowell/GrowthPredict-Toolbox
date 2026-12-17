@@ -24,6 +24,9 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %                           from data1, and make params0 the seed as given.
 %                           The runners pass the bounds of the fit to the
 %                           observed data to every bootstrap refit (see below).
+%     fitopts.kBoundMode   'latent' (default) keeps K above I0, allowing
+%                           noisy totals to exceed K. 'legacy' reproduces
+%                           the 1.2.1 floor for the four models with K.
 %     fitopts.rBounds       [lower upper], 0 < lower <= upper: replaces the
 %                           interval of r derived from data1 (any model) and
 %                           switches off the retry with a wider interval. The
@@ -58,11 +61,11 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %   One evaluation. fval, fitcurve and residual come from the same call of
 %   growthObjective at the returned P.
 %
-%   Bounds of bootstrap refits. The bounds of r and K are derived from the data
-%   (r from the largest observation, or, for the models with p fixed at 1, within
-%   a factor 20 of the slope of log incidence over the first 7 points; K at or
-%   above the cumulative count). At the time of this note every model used the
-%   slope. Recomputed for every bootstrap
+%   Bounds of bootstrap refits. The upper search limit on K and the range
+%   of r are derived from the data. Keep the original physical box for each
+%   refit. When I0 is free the K floor depends on the candidate I0. For
+%   binding diagnostics, effectiveLB holds this floor at the returned I0.
+%   Recomputed for every bootstrap
 %   replicate, the r interval is driven by the noise in 7 small counts, and for
 %   some replicates it excluded the fitted r altogether (about 4% of replicates
 %   of the shipped series curve-GLM...dist1-1-factor1-1, where r was then pinned
@@ -89,10 +92,8 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %
 %       r in [1e-4, 10*max(y)] / DT.
 %
-%   Reason for the upper end: K is at least the cumulative count of the window,
-%   so while C is below half of that count, 1 - C/K >= 1/2, and C^p >= 1 once
-%   C >= 1; there r <= 2*dC/dt, hence r <= 2*max(dC/dt) for GGM and GLM, and
-%   10 leaves a factor 5. EXP, LM, RICH and GOM are unchanged.
+%   The r ceiling is a numerical search heuristic. Inspect bound hits
+%   and use rBounds for a sensitivity analysis when it limits a fit.
 %
 %   Compared with a Python port of this function (same models, objectives, box,
 %   seed and start points; scipy in place of fmincon) on 149 windows of 18
@@ -210,9 +211,24 @@ if any(flag1 == [0 1 2])
 end
 
 Cobs = sum(abs(data1(:,2)));
-Klb  = max(20, Cobs);            % can't undershoot observed cumulative
-Kub  = min(1e3*Cobs, 1e9);       % capped
-Kub  = max(Kub, Klb);            % keep Klb <= Kub for very small series
+kMode = 'latent';
+if isstruct(fitopts) && isfield(fitopts,'kBoundMode')
+    kMode = fitopts.kBoundMode;
+    if isstring(kMode) && isscalar(kMode), kMode = char(kMode); end
+    if ~ischar(kMode) || ~isrow(kMode) || ~any(strcmp(kMode,{'latent','legacy'}))
+        error('GrowthPredict:fit_model:KMode','kBoundMode must be ''latent'' or ''legacy''.');
+    end
+end
+saturated = ismember(flag1,[1 2 3 4]);
+latent = saturated && strcmp(kMode,'latent');
+if latent
+    % Intersect the structural constraint with the final I0 box below.
+    Klb = 0;
+    Kub = min(1e3*max(1,Cobs),1e9);
+else
+    Klb = max(20,Cobs);
+    Kub = max(Klb,min(1e3*Cobs,1e9));
+end
 
 if fixI0==1
 
@@ -258,7 +274,7 @@ else
 
     I0lb=max(1, 0.2*y1);
     I0ub=5*max(1,y1);
-    if ismember(flag1,[1 2 3 4])  % only these models have a fitted saturation level K
+    if saturated && ~latent
         I0ub=min(I0ub, Klb);
     end
     I0lb=min(I0lb, I0ub);        % preserve I0lb <= I0ub
@@ -345,9 +361,27 @@ if any(LB>UB) || ~all(isfinite(LB)) || ~all(isfinite(UB))
         'The parameter bounds must be finite with LB <= UB (check the data and the initial guesses).');
 end
 
+% All public bounds are physical. The small numerical separation uses
+% the shared I0 box, never the simulated count total.
+gap = 0;
+km = [];
+if latent
+    gap = 1e-6*max(1,LB(5));
+    LB(4) = max(LB(4),LB(5)+gap);
+    UB(5) = min(UB(5),UB(4)-gap);
+    if LB(5)<0 || LB(4)>UB(4) || UB(5)<LB(5) || (~boundsSupplied && LB(4)>=UB(4))
+        error('GrowthPredict:fit_model:KBounds', ...
+            'Infeasible bounds: require 0 <= I0 < K. Check the upper limit on K.');
+    end
+    if UB(4)>LB(4) && UB(5)>LB(5) && UB(5)+gap>LB(4)
+        km = struct('lo',LB(4),'hi',UB(4),'gap',gap);
+    end
+end
+
 z0 = min(max(z, LB), UB);                % clamp everything into bounds
 mid=(LB+UB)/2;
 z0(isnan(z0))=mid(isnan(z0));
+if ~isempty(km), z0(4) = min(UB(4),max(z0(4),z0(5)+gap)); end
 
 ydata=data1(:,2);
 
@@ -367,9 +401,11 @@ if useLog
     tf(logCandidates) = (UB(logCandidates) > LB(logCandidates)) & (LB(logCandidates) > 0);
 end
 
-LBt = localToT(LB,tf);  UBt = localToT(UB,tf);  spanT = UBt-LBt;
-toQ   = @(Z) localToQ(Z,tf,free,LBt,spanT);          % rows of z -> rows of u
-fromQ = @(U) localFromQ(U,tf,free,LBt,spanT,z0);     % rows of u -> rows of z
+LBt = localToT(LB,tf,[]);  UBt = localToT(UB,tf,[]);
+if ~isempty(km), LBt(4)=0; UBt(4)=1; end
+spanT = UBt-LBt;
+toQ   = @(Z) localToQ(Z,tf,free,LBt,spanT,km);          % rows of z -> rows of u
+fromQ = @(U) localFromQ(U,tf,free,LBt,spanT,z0,km);     % rows of u -> rows of z
 
 % Objective in original units; no global variables, so it can run on workers.
 tvecFit=timevect; yFit=ydata; flagFit=flag1; methodFit=method1;
@@ -393,7 +429,7 @@ nStarts = max(0, floor(numstartpoints));
 nJit    = min(3, nStarts);
 lhsOK   = exist('lhsdesign','file') == 2;
 
-makeStarts = @() localFromT(localMakeStarts(nStarts,nJit,LBt,UBt,localToT(z0,tf),free,lhsOK), tf);
+makeStarts = @() localFromT(localMakeStarts(nStarts,nJit,LBt,UBt,localToT(z0,tf,km),free,lhsOK), tf,km);
 
 starts = makeStarts();
 initialguess = starts;
@@ -543,6 +579,12 @@ atLB=false(1,nz); atUB=false(1,nz);
 atLB(free)=P(free)<=LB(free)+tolB*abs(LB(free));
 atUB(free)=P(free)>=UB(free)-tolB*abs(UB(free));
 
+effectiveLB = LB;
+if latent
+    effectiveLB(4) = max(LB(4),P(5)+gap);
+    if UB(4)>LB(4), atLB(4) = P(4)<=effectiveLB(4)*(1+tolB); end
+end
+
 % Escape from a binding data-derived interval for r. The interval [r0/20, 20*r0]
 % comes from the slope of log incidence over the first 7 points; with small early
 % counts that slope can be far too small and the interval then excludes the
@@ -583,7 +625,8 @@ if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)
 end
 
 if nargout>8
-    fitDiagnostics=struct('LB',LB,'UB',UB,'freeIndex',free,'nFree',nFree,'conditionOnFirst',conditionOnFirst, ...
+    fitDiagnostics=struct('LB',LB,'UB',UB,'effectiveLB',effectiveLB, ...
+        'kBoundMode',kMode,'kGap',gap,'freeIndex',free,'nFree',nFree,'conditionOnFirst',conditionOnFirst, ...
         'logscaleMask',tf,'seed',z0,'objectiveAtSeed',f0,'objectiveScale',fscale, ...
         'optimizerObjective',optimizerFval,'finalObjective',fval, ...
         'exitflag',flagg,'attempts',attempt,'startAgreement',startAgreement, ...
@@ -649,29 +692,50 @@ starts=unique(starts,'rows','stable');
 starts=reshape(starts,[],nz);
 end
 
-function T=localToT(Z,tf)
+function [low,high]=localGapLimits(I0,km,useLog)
+% Unit coordinate spans the admissible gap K-I0 conditional on this I0.
+low = max(km.gap, km.lo-I0);
+high = max(low, km.hi-I0);
+if useLog, low=log10(low); high=log10(high); end
+end
+
+function T=localToT(Z,tf,km)
 T=Z;
 if any(tf)
     T(:,tf)=log10(max(Z(:,tf),realmin));
 end
+if ~isempty(km)
+    [low,high]=localGapLimits(Z(:,5),km,tf(4));
+    width=max(km.gap,Z(:,4)-Z(:,5));
+    if tf(4), width=log10(width); end
+    span=high-low;
+    span(span<=0)=1;
+    T(:,4)=min(max((width-low)./span,0),1);
+end
 end
 
-function Z=localFromT(T,tf)
+function Z=localFromT(T,tf,km)
 Z=T;
 if any(tf)
     Z(:,tf)=10.^T(:,tf);
 end
+if ~isempty(km)
+    [low,high]=localGapLimits(T(:,5),km,tf(4));
+    width=low+T(:,4).*(high-low);
+    if tf(4), width=10.^width; end
+    Z(:,4)=min(max(T(:,5)+width,km.lo),km.hi);
+end
 end
 
-function U=localToQ(Z,tf,free,LBt,spanT)
+function U=localToQ(Z,tf,free,LBt,spanT,km)
 % Rows of Z (original units) -> rows of U (unit box, free coordinates only).
-T=localToT(Z,tf);
+T=localToT(Z,tf,km);
 n=size(T,1);
 U=(T(:,free)-repmat(LBt(free),n,1))./repmat(spanT(free),n,1);
 U=min(max(U,0),1);
 end
 
-function Z=localFromQ(U,tf,free,LBt,spanT,z0)
+function Z=localFromQ(U,tf,free,LBt,spanT,z0,km)
 % Rows of U (unit box, free coordinates) -> rows of Z (original units, full
 % vector). Fixed coordinates are taken from the seed z0.
 nF=numel(free);
@@ -680,9 +744,9 @@ if size(U,2)~=nF && size(U,1)==nF
 end
 n=size(U,1);
 U=min(max(U,0),1);
-T=repmat(localToT(z0,tf),n,1);
+T=repmat(localToT(z0,tf,km),n,1);
 T(:,free)=repmat(LBt(free),n,1)+U.*repmat(spanT(free),n,1);
-Z=localFromT(T,tf);
+Z=localFromT(T,tf,km);
 end
 
 function g=localBound(v)

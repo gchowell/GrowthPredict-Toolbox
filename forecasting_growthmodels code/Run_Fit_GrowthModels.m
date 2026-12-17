@@ -430,7 +430,8 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         [P_model1,residual_model1,fitcurve_model1,forecastcurve_model1,timevect2,~,bootstrapFval,bootstrapExitflag,fitDiagnostics_boot]=fit_model(data1,params0,fixI0,numstartpoints_boot,DT,flag1,forecastingperiod,fitopts_boot);
 
-        bootLB(j,:)=fitDiagnostics_boot.LB;
+        % For bound-hit diagnostics only. The common refit box stays unchanged.
+        bootLB(j,:)=fitDiagnostics_boot.effectiveLB;
         bootUB(j,:)=fitDiagnostics_boot.UB;
         acceptedBootstrap = acceptedBootstrap + (bootstrapExitflag > 0 && isfinite(bootstrapFval));
 

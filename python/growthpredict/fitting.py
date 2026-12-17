@@ -387,6 +387,9 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
                           ``data1`` and make ``params0`` the seed as given. The
                           runners pass the bounds of the fit to the observed
                           data to every bootstrap refit.
+        ``kBoundMode``    "latent" (default) enforces K > I0 for the logistic
+                          and Richards families. "legacy" restores the 1.2.1
+                          observed-total floor for reproducibility.
         ``rBounds``       ``[lower, upper]`` with 0 < lower <= upper: replaces
                           the interval of r derived from ``data1`` (any model)
                           and switches off the retry with a wider interval.
@@ -494,10 +497,17 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         rlb = 1e-4 / DT
         rub = 10 * ymax / DT
 
+    k_mode = (fitopts or {}).get("kBoundMode", "latent")
+    if not isinstance(k_mode, str) or k_mode not in ("latent", "legacy"):
+        raise GrowthPredictError("GrowthPredict:fit_model:KMode",
+                                 "kBoundMode must be 'latent' or 'legacy'.")
+    saturated = flag1 in (1, 2, 3, 4)
+    latent = saturated and k_mode == "latent"
     Cobs = np.sum(np.abs(data1[:, 1]))
-    Klb = max(20, Cobs)  # can't undershoot observed cumulative
-    Kub = min(1e3 * Cobs, 1e9)  # capped
-    Kub = max(Kub, Klb)  # keep Klb <= Kub for very small series
+    # Noisy cumulative observations can exceed the asymptotic mean. Apply
+    # the structural constraint after resolving any caller-supplied box.
+    Klb = 0.0 if latent else max(20, Cobs)
+    Kub = min(1e3 * max(1, Cobs), 1e9) if latent else max(Klb, min(1e3 * Cobs, 1e9))
 
     if fixI0 == 1:
         I0lb = I0ub = I0
@@ -505,7 +515,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         y1 = data1[0, 1]
         I0lb = max(1, 0.2 * y1)
         I0ub = 5 * max(1, y1)
-        if flag1 in (1, 2, 3, 4):  # only these models have a fitted saturation level K
+        if saturated and not latent:
             I0ub = min(I0ub, Klb)
         I0lb = min(I0lb, I0ub)  # preserve I0lb <= I0ub
 
@@ -591,10 +601,26 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
             "The parameter bounds must be finite with LB <= UB (check the data and the initial guesses).",
         )
 
+    # LB/UB and exported estimates remain in physical units. The numerical
+    # gap depends on the common I0 box, never on a bootstrap sample's total.
+    gap = 0.0
+    joint = False
+    if latent:
+        gap = 1e-6 * max(1., LB[4])
+        LB[3] = max(LB[3], LB[4] + gap)
+        UB[4] = min(UB[4], UB[3] - gap)
+        if (LB[4] < 0 or LB[3] > UB[3] or UB[4] < LB[4]
+                or (not boundsSupplied and LB[3] >= UB[3])):
+            raise GrowthPredictError("GrowthPredict:fit_model:KBounds",
+                                     "Infeasible bounds: require 0 <= I0 < K. Check the upper limit on K.")
+        joint = UB[3] > LB[3] and UB[4] > LB[4] and UB[4] + gap > LB[3]
+
     z0 = np.minimum(np.maximum(z, LB), UB)  # clamp everything into bounds
     mid = (LB + UB) / 2
     nanmask = np.isnan(z0)
     z0[nanmask] = mid[nanmask]
+    if joint:
+        z0[3] = min(UB[3], max(z0[3], z0[4] + gap))
 
     ydata = data1[:, 1].copy()
 
@@ -627,12 +653,48 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
 
     LBt = _localToT(LB, tf)
     UBt = _localToT(UB, tf)
+    # For overlapping K and I0 ranges, use a unit coordinate spanning
+    # the feasible gap K-I0 at this particular I0. Apply log scaling once.
+    if joint:
+        LBt[3], UBt[3] = 0., 1.
+
+    def gap_limits(initial):
+        low = np.maximum(gap, LB[3] - initial)
+        high = np.maximum(low, UB[3] - initial)
+        if tf[3]:
+            return np.log10(low), np.log10(high)
+        return low, high
+
+    def encode(Z):
+        T = _localToT(Z, tf)
+        if joint:
+            initial = Z[..., 4]
+            low, high = gap_limits(initial)
+            value = np.maximum(gap, Z[..., 3] - initial)
+            if tf[3]:
+                value = np.log10(value)
+            T[..., 3] = np.clip((value - low) / np.where(high > low, high - low, 1.), 0., 1.)
+        return T
+
+    def decode(T):
+        if not joint:
+            return _localFromT(T, tf)
+        # K is the sole coupled coordinate. Restore it before evaluating
+        # the model or returning starts and estimates to the caller.
+        initial = T[..., 4]
+        low, high = gap_limits(initial)
+        value = low + T[..., 3] * (high - low)
+        Z = _localFromT(T, tf)
+        width = 10.**value if tf[3] else value
+        Z[..., 3] = np.clip(initial + width, LB[3], UB[3])
+        return Z
+
     spanT = UBt - LBt
-    z0T = _localToT(z0, tf)
+    z0T = encode(z0)
 
     def toQ(Z):
         """Rows of Z (original units) -> rows of u (unit box, free coordinates only)."""
-        T = _localToT(np.atleast_2d(Z), tf)
+        T = encode(np.atleast_2d(Z))
         U = (T[:, free] - LBt[free]) / spanT[free]
         return np.minimum(np.maximum(U, 0.0), 1.0)
 
@@ -644,7 +706,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         U = np.minimum(np.maximum(np.asarray(U, dtype=float).ravel(), 0.0), 1.0)
         T = z0T.copy()
         T[free] = LBt[free] + U * spanT[free]
-        return _localFromT(T, tf)
+        return decode(T)
 
     # Objective in original units.
     condition_on_first = bool(fixI0 == 1 and LB[4] == UB[4] == I0)
@@ -681,7 +743,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     nJit = min(3, nStarts)
 
     def makeStarts():
-        return _localFromT(_localMakeStarts(nStarts, nJit, LBt, UBt, z0T, free, rng), tf)
+        return decode(_localMakeStarts(nStarts, nJit, LBt, UBt, z0T, free, rng))
 
     starts = makeStarts()
     initialguess = starts
@@ -794,6 +856,12 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     atLB[free] = P[free] <= LB[free] + tolB * np.abs(LB[free])
     atUB[free] = P[free] >= UB[free] - tolB * np.abs(UB[free])
 
+    effectiveLB = LB.copy()
+    if latent:
+        effectiveLB[3] = max(LB[3], P[4] + gap)
+        if UB[3] > LB[3]:
+            atLB[3] = P[3] <= effectiveLB[3] * (1. + tolB)
+
     # Escape from a binding data-derived interval for r. The interval [r0/20, 20*r0]
     # comes from the slope of log incidence over the first 7 points; with small early
     # counts that slope can be far too small and the interval then excludes the
@@ -844,6 +912,9 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     fitDiagnostics = Struct(
         LB=LB,
         UB=UB,
+        kBoundMode=k_mode,
+        effectiveLB=effectiveLB,
+        kGap=gap,
         freeIndex=free,
         nFree=int(nFree),
         conditionOnFirst=condition_on_first,

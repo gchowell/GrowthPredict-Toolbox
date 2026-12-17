@@ -4,6 +4,12 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.2rc1 (local candidate, 2026-12-17)
+
+The generalized logistic, generalized Richards, logistic and Richards models now allow the observed total to exceed the fitted mean saturation level. The new default enforces K > I0 during estimation and bootstrap refits. Fitted values, intervals and starting points stay in count units. Use kBoundMode = 'legacy' for the previous bound. Custom bounds must admit a feasible initial state and saturation level in the new mode.
+
+**Rerun** fits and forecasts using model flags 1–4, especially through the plateau or when totals are below 20. Intervals, trajectories, downstream scores and doubling probabilities may change even when the best fit is unchanged. Keep separate output folders for comparisons. This candidate has no release tag.
+
 ## v1.2.1 (2026-12-14)
 
 A clean-up release. No fitted number, interval or score changes, so nothing needs to be rerun.

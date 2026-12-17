@@ -77,9 +77,13 @@ def test_fixed_exponent_models_keep_their_interval(mpox):
     np.testing.assert_allclose(diagnostics.UB[0], b[0] * 20, rtol=1e-10)
 
 
-def test_user_interval_is_honoured(mpox):
+@pytest.mark.parametrize("mode, expected_sse, expected_p", [
+    ("legacy", 9.51e5, 0.676),  # v1.2.1 MATLAB reference
+    ("latent", 7.023e5, 0.68027),
+])
+def test_user_interval_is_honoured(mpox, mode, expected_sse, expected_p):
     # fitopts['rBounds'] replaces the interval and switches off the retry.
-    fitopts = {"rBounds": [1e-3, 10]}
+    fitopts = {"rBounds": [1e-3, 10], "kBoundMode": mode}
 
     P, fval, diagnostics = local_fit(mpox, 13, 20, 1, fitopts)
 
@@ -88,8 +92,12 @@ def test_user_interval_is_honoured(mpox):
     assert P[0] <= 10 * (1 + 1e-9)
     assert diagnostics.atUB[0]
     assert not diagnostics.rBoundsWidened
-    np.testing.assert_allclose(fval, 9.51e5, rtol=0.03)
-    assert abs(P[1] - 0.676) < 0.01  # MATLAB run of the maintainer
+    np.testing.assert_allclose(fval, expected_sse, rtol=0.03)
+    assert abs(P[1] - expected_p) < 0.01
+    if mode == "latent":
+        assert P[3] < mpox[12:32, 1].sum()
+    else:
+        assert diagnostics.atLB[3]
 
 
 def test_invalid_user_interval_is_rejected(mpox):
