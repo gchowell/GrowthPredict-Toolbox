@@ -20,19 +20,18 @@ if nargin < 5 || isempty(d),     d = 1;     end
 y = double(ydata(:));
 
 pinned = false(size(y));
-if ~isempty(fixI0) && fixI0 == 1
+if nargin >= 3 && ~isempty(fixI0) && fixI0 == 1 && ~isempty(y)
     pinned(1) = true;
 end
 
-logFact = sum(gammaln(max(y(~pinned), 0) + 1));
+growthValidateCounts(y, method1, any(pinned));
+logFact = sum(gammaln(y(~pinned) + 1));
 
 firstTerm = 0;
 % A conditional fitting objective has already omitted the first term.
 if any(pinned) && nargin >= 6 && ~conditioned
     y1 = y(pinned);
-    mu1 = y1;
-    mu1(mu1 == 0) = 0.001;   % the objective's own replacement for a zero mean
-    firstTerm = growthObjectiveValue(mu1, y1, method1, alpha, d);
+    firstTerm = growthObjectiveValue(y1, y1, method1, alpha, d);
 end
 
 adj = logFact - firstTerm;

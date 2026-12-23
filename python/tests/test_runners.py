@@ -77,6 +77,7 @@ def test_quick_start_returns_and_files(quick):
         "performance-forecasting-byHorizon-%s-%s" % (QUICK, tail),
         "performance-forecasting-summary-%s-%s" % (QUICK, tail),
     ]
+    expected.extend(["runs", "bootstrap-status-rollingwindow-%s-%s" % (QUICK, tail)])
     assert sorted(os.listdir(out)) == sorted(expected)
 
 
@@ -488,8 +489,9 @@ def test_rolling_fits_and_plotRt(tmp_path):
     assert params.shape == (3, 16) and performanceC.shape == (3, 6)
     np.testing.assert_allclose(AICcs2, AICcs, rtol=1e-12)
     names, rts = table(out, "Rts-flag1-1-tstart-5-tend-7-fixI0-1-method-0-dist-0-calibrationperiod-20-horizon-0-Mpox-cases.csv")
-    assert names == ["time", "mean Rt", "Rt LB", "Rt UB"]
-    np.testing.assert_allclose(rts, Rts, rtol=1e-12)
+    assert names == ["time", "Rt median", "Rt LB", "Rt UB", "GI coverage"]
+    np.testing.assert_allclose(rts[:, :4], Rts, rtol=1e-12)
+    assert np.all((rts[:, 4] >= 0) & (rts[:, 4] <= 1 + 1e-12))
 
 
 # ---------------------------------------------------------------- other estimation methods and options

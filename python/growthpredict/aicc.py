@@ -10,6 +10,7 @@ import math
 import numpy as np
 from scipy.special import gammaln
 
+from .counts import validate_count_observations
 from .errors import GrowthPredictError, warn
 from .objective import growthObjectiveValue
 from .utils import Struct
@@ -140,14 +141,13 @@ def growthAICcCountAdjustment(method1, ydata, fixI0=None, alpha=None, d=None, *,
     if fixI0 is not None and fixI0 == 1 and y.size > 0:
         pinned[0] = True
 
-    logFact = float(np.sum(gammaln(np.maximum(y[~pinned], 0) + 1)))
+    validate_count_observations(y, method1, np.any(pinned))
+    logFact = float(np.sum(gammaln(y[~pinned] + 1)))
 
     firstTerm = 0.0
     if np.any(pinned) and not conditioned:
         y1 = y[pinned]
-        mu1 = y1.copy()
-        mu1[mu1 == 0] = 0.001  # the objective's own replacement for a zero mean
-        firstTerm = growthObjectiveValue(mu1, y1, method1, alpha, d)
+        firstTerm = growthObjectiveValue(y1, y1, method1, alpha, d)
 
     adj = logFact - firstTerm
     info = Struct(

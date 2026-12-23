@@ -1,4 +1,5 @@
-function [Rts,params,performanceC,AICcs]=plotRt(tstart1_pass,tend1_pass,windowsize1_pass,options_pass,optionsRt_pass)
+function [Rts,params,performanceC,AICcs]=plotRt(tstart1_pass,tend1_pass,windowsize1_pass,options_pass,optionsRt_pass,runDirectory)
+% Optional last argument selects a specific saved output/runs/<id> directory.
 
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -145,6 +146,7 @@ fullFilePath = fullfile('./input', cadfilename1);
 if exist(fullFilePath, 'file') == 2
     % Load the file
     data = load(fullFilePath);
+    growthValidateTimeGrid(data);
 else
     % Display an error message if the file is not found
     error('File "%s" not found in the specified directory.', fullFilePath);
@@ -209,21 +211,35 @@ if tstart1>tend1
     return
 end
 
+% Bind the entire request to a single completed run before reading any window.
+if ~exist('runDirectory','var'), runDirectory=[]; end
+forecastingperiod=0;
+getperformance=1;
+
+growthValidateWindows(data,tstart1,tend1,windowsize1,forecastingperiod,method1,fixI0,struct());
+gpSettings=growthRunSettings('fit',cadfilename1,caddisease,datatype,flag1,fixI0,method1,dist1, ...
+    tstart1,tend1,windowsize1,forecastingperiod,M,numstartpoints,getperformance);
+[gpFolder,gpMirror]=growthSelectRun(runDirectory,data,gpSettings);
+gpGI=growthRtFolder(gpFolder,type_GId1,mean_GI1,var_GI1,false);
+
+
 forecastingperiod=0;
 
 Rts=zeros(length(tstart1:tend1),4);
+coverage=zeros(size(Rts,1),1);
 
 cc1=1;
 
 for i=tstart1:1:tend1 %rolling window analysis
 
-    %strcat('./output/Rt-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv')
+    %strcat(gpGI,'Rt-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv')
 
     %time	Rt median	Rt 95%CI LB	Rt 95% CI UB
 
-    Rt=csvread(strcat('./output/Rt-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+    Rt=csvread(strcat(gpGI,'Rt-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
 
     Rts(cc1,:)=Rt(end,1:4);
+    coverage(cc1)=Rt(end,5);
 
     cc1=cc1+1;
 
@@ -232,9 +248,9 @@ end
 
 %time	r mean	r LB	r UB	p mean	p LB	p UB	a mean	a LB	a UB	K0 mean	K0 LB	K0 UB	I0 mean	I0 LB	I0 UB
 
-%strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv')
+%strcat(gpFolder,'parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv')
 
-params=csvread(strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+params=csvread(strcat(gpFolder,'parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
 
 %%
 % Define a separator for clarity
@@ -323,16 +339,18 @@ set(line1,'LineWidth',1.5)
 
 xlabel('Time')
 
-axis([tstart1 Rts(end,1) min(Rts(:,3))-0.1 max(Rts(:,4))+0.1])
+if Rts(end,1)>tstart1 && all(isfinite(Rts(:,3:4)),'all')
+    axis([tstart1 Rts(end,1) min(Rts(:,3))-0.1 max(Rts(:,4))+0.1])
+end
 
 ylabel('Reproduction number, R_t')
 set(gca,'FontSize',GetAdjustedFontSize)
 set(gcf,'color','white')
 
 % save the Rts values in a csv file
-T = array2table(Rts);
-T.Properties.VariableNames(1:4) = {'time','mean Rt','Rt LB','Rt UB'};
-writetable(T,strcat('./output/Rts-flag1-',num2str(flag1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'));
+T = array2table([Rts coverage]);
+T.Properties.VariableNames(1:5) = {'time','Rt median','Rt LB','Rt UB','GI coverage'};
+writetable(T,strcat(gpGI,'Rts-flag1-',num2str(flag1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'));
 
 
 
@@ -421,7 +439,7 @@ xlabel('Time')
 
 %performance-calibration-flag1-1-fixI0-1-method-0-dist-0-tstart-1-tend-80-calibrationperiod-10-horizon-0-Cholera-cases.csv
 
-performanceC=csvread(strcat('./output/performance-calibration-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+performanceC=csvread(strcat(gpFolder,'performance-calibration-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
 
 figure
 
@@ -481,7 +499,7 @@ disp(['mean WIS=',num2str(mean(performanceC(:,6)))])
 
 %time	AICc	AICc part1	AICc part2	numparams
 
-AICcs=csvread(strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+AICcs=csvread(strcat(gpFolder,'AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
 AICcs=AICcs(:,1:5); % Original numeric return format.
 
 figure
@@ -496,3 +514,6 @@ set(gcf,'color','white')
 xlabel('Time')
 
 disp(['mean AICc=',num2str(mean(AICcs(:,2)))])
+
+growthMirrorOutputs(gpGI,gpFolder,{'Rts-*.csv'});
+growthMirrorOutputs(gpGI,gpMirror,{'Rts-*.csv'});

@@ -27,6 +27,10 @@ C = [];
 try
     [fitcurve, C] = growthIncidenceCurve(z, tvec, flag1);
     objfunction = growthObjectiveValue(fitcurve, ydata, method1, z(6), z(7), conditionOnFirst);
+    if nargout > 1 && ~isfinite(objfunction)
+        error('GrowthPredict:growthObjectiveValue:InvalidObjective', ...
+            'A positive observation has zero fitted mean.');
+    end
 catch ME
     if nargout > 1
         rethrow(ME);

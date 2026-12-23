@@ -66,7 +66,7 @@ RMSEFS=[]; MSEFS=[]; MAEFS=[]; PIFS=[]; MISFS=[];
 
 if forecastingperiod>0
 
-    truth = growthForecastTruth(datalatest,tf2,forecastingperiod);
+    truth = growthForecastTruth(datalatest,tf2,forecastingperiod,data1);
 
     for forecastingperiod1=1:1:forecastingperiod
         

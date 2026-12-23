@@ -1,4 +1,5 @@
-function [param_doubling,seq_doublingtimes,fit_model1]=plotFit_GrowthModels(tstart1_pass,tend1_pass,windowsize1_pass,options_pass)
+function [param_doubling,seq_doublingtimes,fit_model1]=plotFit_GrowthModels(tstart1_pass,tend1_pass,windowsize1_pass,options_pass,runDirectory)
+% Optional last argument selects a specific saved output/runs/<id> directory.
 
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -127,6 +128,7 @@ fullFilePath = fullfile('./input', cadfilename1);
 if exist(fullFilePath, 'file') == 2
     % Load the file
     data = load(fullFilePath);
+    growthValidateTimeGrid(data);
 else
     % Display an error message if the file is not found
     error('File "%s" not found in the specified directory.', fullFilePath);
@@ -190,6 +192,17 @@ if tstart1>tend1
     return
 end
 
+% Bind the entire request to a single completed run before reading any window.
+if ~exist('runDirectory','var'), runDirectory=[]; end
+forecastingperiod=0;
+getperformance=1;
+
+growthValidateWindows(data,tstart1,tend1,windowsize1,forecastingperiod,method1,fixI0,struct());
+gpSettings=growthRunSettings('fit',cadfilename1,caddisease,datatype,flag1,fixI0,method1,dist1, ...
+    tstart1,tend1,windowsize1,forecastingperiod,M,numstartpoints,getperformance);
+[gpFolder,gpMirror,gpFields]=growthSelectRun(runDirectory,data,gpSettings);
+
+
 
 % <=========================================================================================>
 % <================================ Load short-term forecast results ==================================>
@@ -217,18 +230,8 @@ for i=tstart1:1:tend1 %rolling window analysis
         close all
     end
 
-    filename=strcat('./output/Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat');
-
-    %Check if the file exists
-    if exist(filename, 'file') == 2
-        % File exists, proceed to load
-        load(strcat('./output/Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat'))
-        disp('File loaded successfully.');
-    else
-        % File does not exist
-        disp(['Error: File "' filename '" does not exist.']);
-        continue
-    end
+    filename=strcat(gpFolder,'Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat');
+    load(filename,gpFields{:});
 
     % <======================================================================================>
     % <======================= Plot parameter distributions and model fit and forecast ========================>
@@ -392,7 +395,7 @@ for i=tstart1:1:tend1 %rolling window analysis
 
         T = array2table(seq_doublingtimes);
         T.Properties.VariableNames(1:5) = {'i_th doubling','db mean','db 95%CI LB','db 95% CI UB','prob. i_th doubling'};
-        writetable(T,strcat('./output/doublingtimes-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+        writetable(T,strcat(gpFolder,'doublingtimes-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 
         line1=plot(timevect2,median1,'r-');
@@ -429,7 +432,7 @@ for i=tstart1:1:tend1 %rolling window analysis
 
     T = array2table(fitdata);
     T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
-    writetable(T,strcat('./output/Fit-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+    writetable(T,strcat(gpFolder,'Fit-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
     % Save quantiles of the model fit
 
@@ -441,7 +444,7 @@ for i=tstart1:1:tend1 %rolling window analysis
     combinedQuantilesTable = array2table(combinedQuantiles, 'VariableNames', quantNamesRanked);
 
     % Exporting the quantile forecast file
-    writetable(combinedQuantilesTable,strcat('./output/quantile-fit-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'));
+    writetable(combinedQuantilesTable,strcat(gpFolder,'quantile-fit-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'));
 
 
     cc1=cc1+1;
@@ -526,81 +529,7 @@ if tend1>tstart1
 
 end
 
-% <=====================================================================================================>
-% <============================== Save file with AIC metrics ===========================================>
-% <=====================================================================================================>
-
-%[i AICc part1 part2 numparams]];
-
-T = growthAICcTable(AICcs);
-writetable(T,strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
-% <========================================================================================>
-% <========================================================================================>
-% <========================== Save file with calibration performance metrics ============================>
-% <========================================================================================>
-% <========================================================================================>
-
-performanceC=[(tstart1:1:tend1)' zeros(length(MAECSS(:,1)),1)+windowsize1 MAECSS(:,end)  MSECSS(:,end) PICSS(:,end) WISCSS(:,end)];
-
-T = array2table(performanceC);
-T.Properties.VariableNames(1:6) = {'time','calibration_period','MAE','MSE','Coverage 95%PI','WIS'};
-writetable(T,strcat('./output/performance-calibration-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
-
-% <=============================================================================================>
-% <================= Save csv file with parameters from rolling window analysis ====================================>
-% <=============================================================================================>
-
-
-if method1==3 || method1==4  %save parameter alpha. VAR=mean+alpha*mean; VAR=mean+alpha*mean^2;
-
-    rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end) param_alphas(:,1:end)];
-    T = array2table(rollparams);
-    T.Properties.VariableNames(1:19) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB','alpha estimate','alpha LB','alpha UB'};
-    rollparams=[(tstart1:1:tend1)' SCIs(:,1:6)];
-    T3 = array2table(rollparams);
-    T3.Properties.VariableNames(1:7) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI','alpha SCI'};
-    
-
-elseif method1==5
-
-    rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end) param_alphas(:,1:end) param_ds(:,1:end)];
-    T = array2table(rollparams);
-    T.Properties.VariableNames(1:22) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB','alpha estimate','alpha LB','alpha UB','d estimate','d LB','d UB'};
-    rollparams=[(tstart1:1:tend1)' SCIs(:,1:7)];
-    T3 = array2table(rollparams);
-    T3.Properties.VariableNames(1:8) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI','alpha SCI','d SCI'};
-
-else
-
-    rollparams=[(tstart1:1:tend1)' param_rs(:,1:end) param_ps(:,1:end) param_as(:,1:end) param_Ks(:,1:end) param_I0s(:,1:end)];
-    T = array2table(rollparams);
-    T.Properties.VariableNames(1:16) = {'time','r estimate','r LB','r UB','p estimate','p LB','p UB','a estimate','a LB','a UB','K0 estimate','K0 LB','K0 UB','I0 estimate','I0 LB','I0 UB'};
-    rollparams=[(tstart1:1:tend1)' SCIs(:,1:5)];
-    T3 = array2table(rollparams);
-    T3.Properties.VariableNames(1:6) = {'time','r SCI','p SCI','a SCI','K0 SCI','I0 SCI'};
-
-
-end
-
-writetable(T,strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
-% Monte Carlo standard errors of the interval limits and of SCI, with the standard
-% error of the bootstrap mean (see growthMCSEColumns.m for the columns).
-% Results saved before v1.2.0 hold only the standard error of the bootstrap mean.
-if ~exist('MCSE_LBs','var')
-    MCSE_LBs=[]; MCSE_UBs=[]; MCSE_SCIs=[]; mcseResamples=[];
-end
-[mcseValues,mcseNames]=growthMCSEColumns((tstart1:1:tend1)',5+(method1==3 || method1==4)+2*(method1==5),MCSE_LBs,MCSE_UBs,MCSE_SCIs,MCSES,M,mcseResamples);
-T2 = array2table(mcseValues);
-T2.Properties.VariableNames = mcseNames;
-
-writetable(T2,strcat('./output/MCSES-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
-writetable(T3,strcat('./output/SCIS-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
-
-
+% The runner owns the rolling summaries. Redrawing leaves them intact.
 %%%%%%% 
 
 %%
@@ -653,3 +582,5 @@ fprintf('tend1:       %-20s\t(Integer) End time point for rolling window analysi
 
 disp(separator);
 
+
+growthMirrorOutputs(gpFolder,gpMirror,{'Fit-*.csv','Forecast-*.csv','quantile-*.csv','doublingtimes-*.csv'});

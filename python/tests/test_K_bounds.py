@@ -55,7 +55,11 @@ def test_supplied_bounds_are_physical_with_free_initial_state(logscale, fixed_k)
     # feasible, even with a fixed K and an initial-state upper bound above it.
     lower = [0.1, 1, 1, 9 if fixed_k else 4, 2, 0, 0]
     upper = [1.5, 1, 1, 9 if fixed_k else 12, 10, 0, 0]
-    fit = _fit(y, fixed=0, LB=lower, UB=upper, logscale=logscale)
+    # These are exact, fractional means. Use least squares for this
+    # deterministic recovery fixture. Poisson observations must be counts.
+    fit = gp.fit_model(np.column_stack((t, y)), gp.initialParams(y, gp.LM), 0, 3, 1,
+                       gp.LM, 0, dict(LB=lower, UB=upper, logscale=logscale),
+                       method1=0, rng=1)
     points = np.vstack([fit.initialguess, fit.P])
     assert np.all(points[:, 3] > points[:, 4])
     assert np.all(points >= np.array(lower) - 1e-10)

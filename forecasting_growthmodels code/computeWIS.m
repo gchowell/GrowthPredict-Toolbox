@@ -8,7 +8,7 @@ WISC = mean(wisFromQuantiles(quantilesc1,datalatest(1:n,2),levels));
 WISFS = [];
 if forecastingperiod > 0
     lead = (1:forecastingperiod)';
-    atLead = wisFromQuantiles(quantilesf1,growthForecastTruth(datalatest,n,forecastingperiod),levels);
+    atLead = wisFromQuantiles(quantilesf1,growthForecastTruth(datalatest,n,forecastingperiod,data1),levels);
     WISFS = [lead, cumsum(atLead)./lead];
 end
 end

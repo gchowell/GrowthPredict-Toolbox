@@ -6,7 +6,9 @@ Python port of ``plotFit_GrowthModels.m``, ``plotForecast_GrowthModels.m``,
 
 Each plotting function reads the MAT files saved by its runner, so run the
 runner first and call the plotting function with matching options and window
-arguments. The functions draw with Matplotlib and return the same numeric
+arguments. The default selects the latest completed run with matching
+settings. To choose a specific one set output_dir to its run directory.
+The functions draw with Matplotlib and return the same numeric
 outputs as in MATLAB; the figures stay open (``matplotlib.pyplot.figure(num)``
 gives a figure by its number, ``plt.show()`` displays them in an interactive
 session, ``fig.savefig(...)`` writes them to a file).
@@ -32,6 +34,7 @@ import warnings
 import numpy as np
 
 from . import io as gpio
+from . import runio
 from .doubling import getDoublingTimeCurve
 from .errors import GrowthPredictError, warn
 from .io import scalar, vector
@@ -40,7 +43,7 @@ from .options import options_fit, options_forecast, resolve_options
 from .rt import get_Rt, options_Rt, selectRtRows
 from .runners import print_options_summary
 from .titles import GetAdjustedFontSize, addEstimateLine, setParameterTitle
-from .utils import adjustLastWindowStart, load_timeseries, quantile, smooth
+from .utils import adjustLastWindowStart, load_timeseries, quantile, smooth, validate_window_data
 
 __all__ = [
     "plotFit_GrowthModels",
@@ -438,11 +441,19 @@ def _setup(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod_pass, o
             stacklevel=5,
         )
 
+    s.run_id, s.mirror = None, None
+    if not s.nothing_to_plot:
+        validate_window_data(s.data, s.tstart1, s.tend1, s.windowsize1, s.forecastingperiod,
+                             opts.method1, opts.fixI0, {})
+        output_dir, s.run_id, s.mirror = runio.select_run(
+            output_dir, "forecast" if forecast_mode else "fit", opts, s.data, s.cadfilename1,
+            s.tstart1, s.tend1, s.windowsize1, s.forecastingperiod)
     s.names = gpio.OutputNames(
         output_dir, s.cadfilename1, opts.flag1, opts.fixI0, opts.method1, opts.dist1, s.windowsize1,
         s.forecastingperiod, opts.caddisease, opts.datatype,
     )  # fmt: skip
     s.windows = list(range(s.tstart1, s.tend1 + 1))
+    runio.check_windows(s)
     s.ylabel = "%s %s" % (opts.caddisease, opts.datatype)
     return s
 
@@ -480,7 +491,7 @@ def _load_window(s, i, required=True):
             'File "%s" does not exist. Run the matching runner first, with the same options, '
             "window range and horizon." % path
         )
-        if required:
+        if required or s.run_id:
             raise FileNotFoundError(message)
         print("Error: " + message)
         return None
@@ -631,7 +642,7 @@ def _rt_block(s, W, curves, cc1, optionsRt, fs):
     Rtdata = np.column_stack([ts[idxRt + 1], Rtmedian[idxRt], RtLB[idxRt], RtUB[idxRt], giCoverage[idxRt]])
 
     gpio.writetable(
-        s.names.window_csv_tstart_first("Rt", W.i),
+        runio.rt_folder(s, optionsRt, write=True) / os.path.basename(s.names.window_csv_tstart_first("Rt", W.i)),
         Rtdata,
         ["time", "Rt median", "Rt 95%CI LB", "Rt 95% CI UB", "GI coverage"],
     )
@@ -757,7 +768,7 @@ def _plot_fit(tstart1_pass, tend1_pass, windowsize1_pass, options_pass, optionsR
     # <============================== Save the CSV files of the rolling window analysis ====================>
     # <=====================================================================================================>
 
-    if summary["param_rs"].shape[0] == len(s.windows):
+    if not s.run_id and summary["param_rs"].shape[0] == len(s.windows):
         gpio.write_performance_calibration(s.names, s.tstart1, s.tend1, s.windowsize1, summary)
         gpio.write_rolling_tables(s.names, s.tstart1, s.tend1, opts.method1, summary)
 
@@ -767,6 +778,7 @@ def _plot_fit(tstart1_pass, tend1_pass, windowsize1_pass, options_pass, optionsR
             opts.numstartpoints, W.M, opts.flag1, opts.model_name1, opts.fixI0, s.windowsize1, s.tstart1, s.tend1,
         )  # fmt: skip
 
+    runio.publish_plots(s, optionsRt)
     return np.array(param_R, dtype=float).reshape(-1, 5), param_doubling, seq_doublingtimes, W.fit_model1
 
 
@@ -992,27 +1004,29 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
     # <============================== Save the CSV files of the rolling window analysis ====================>
     # <=====================================================================================================>
 
-    summary = _rolling_summary(W)
+    # Runner summaries in a completed archive are immutable.
+    if not s.run_id:
+        summary = _rolling_summary(W)
 
-    if summary["param_rs"].shape[0] == len(s.windows):
-        gpio.write_rolling_tables(s.names, s.tstart1, s.tend1, opts.method1, summary)
-        if not with_rt:
-            gpio.write_aicc_table(s.names, s.tstart1, s.tend1, summary["AICcs"])
+        if summary["param_rs"].shape[0] == len(s.windows):
+            gpio.write_rolling_tables(s.names, s.tstart1, s.tend1, opts.method1, summary)
+            if not with_rt:
+                gpio.write_aicc_table(s.names, s.tstart1, s.tend1, summary["AICcs"])
 
-    time = np.arange(s.tstart1, s.tend1 + 1, dtype=float).reshape(-1, 1)
+        time = np.arange(s.tstart1, s.tend1 + 1, dtype=float).reshape(-1, 1)
 
-    gpio.writetable(
-        s.names.rolling_csv("performance-calibration", s.tstart1, s.tend1),
-        np.hstack([time, np.zeros_like(time) + s.windowsize1, col("MAECSS"), col("MSECSS"), col("PICSS"), col("WISCSS")]),
-        ["time", "calibration_period", "MAE", "MSE", "Coverage 95%PI", "WIS"],
-    )
-
-    if getperformance and forecastingperiod > 0 and len(acc["MAEFSS"]) == len(s.windows):
         gpio.writetable(
-            s.names.rolling_csv("performance-forecasting", s.tstart1, s.tend1),
-            np.hstack([time, np.zeros_like(time) + forecastingperiod, col("MAEFSS"), col("MSEFSS"), col("PIFSS"), col("WISFSS")]),
-            ["time", "Horizon", "MAE", "MSE", "Coverage 95%PI", "WIS"],
+            s.names.rolling_csv("performance-calibration", s.tstart1, s.tend1),
+            np.hstack([time, np.zeros_like(time) + s.windowsize1, col("MAECSS"), col("MSECSS"), col("PICSS"), col("WISCSS")]),
+            ["time", "calibration_period", "MAE", "MSE", "Coverage 95%PI", "WIS"],
         )
+
+        if getperformance and forecastingperiod > 0 and len(acc["MAEFSS"]) == len(s.windows):
+            gpio.writetable(
+                s.names.rolling_csv("performance-forecasting", s.tstart1, s.tend1),
+                np.hstack([time, np.zeros_like(time) + forecastingperiod, col("MAEFSS"), col("MSEFSS"), col("PIFSS"), col("WISFSS")]),
+                ["time", "Horizon", "MAE", "MSE", "Coverage 95%PI", "WIS"],
+            )
 
     if verbose:
         print_options_summary(
@@ -1021,6 +1035,7 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
             forecasting=(getperformance, forecastingperiod),
         )  # fmt: skip
 
+    runio.publish_plots(s, optionsRt)
     return np.array(param_R, dtype=float).reshape(-1, 5), param_doubling, seq_doublingtimes, W.forecast_model1
 
 
@@ -1092,7 +1107,9 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     :func:`plotFit_ReproductionNumber`), and the ``parameters-``,
     ``performance-calibration-`` and ``AICcs-rollingwindow`` CSV files. Takes
     the last row of each window's Rt file, i.e. the estimate at the end of the
-    window.
+    window. The rolling CSV keeps GI coverage as a fifth column, while the
+    returned Rts array retains its original four columns. A missing interval
+    raises GrowthPredict:GenerationInterval. Recompute that preset first.
 
     Draws figures 601 (series above R_t), 602 (parameters), 603 (calibration
     performance) and 604 (AICc), writes ``Rts-*.csv`` and returns
@@ -1108,12 +1125,16 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     fs = 0.75 * GetAdjustedFontSize()
     tstart1, tend1, windowsize1 = s.tstart1, s.tend1, s.windowsize1
 
+    optionsRt = (options_Rt if optionsRt_pass is None else optionsRt_pass)()
+    rt_dir = runio.rt_folder(s, optionsRt)
     Rts = np.zeros((len(s.windows), 4))
+    coverage = np.zeros(len(s.windows))
 
     for cc1, i in enumerate(s.windows):  # rolling window analysis
 
         # time, Rt median, Rt 95%CI LB, Rt 95% CI UB
-        _, Rt = gpio.readtable(s.names.window_csv_tstart_first("Rt", i))
+        _, Rt = gpio.readtable(rt_dir / os.path.basename(s.names.window_csv_tstart_first("Rt", i)))
+        coverage[cc1] = Rt[-1, 4]
         Rts[cc1, :] = Rt[-1, 0:4]
 
     _, params = gpio.readtable(s.names.rolling_csv("parameters-rollingwindow", tstart1, tend1))
@@ -1152,7 +1173,9 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     fig.tight_layout()
 
     # save the Rts values in a csv file
-    gpio.writetable(s.names.rts_csv(tstart1, tend1), Rts, ["time", "mean Rt", "Rt LB", "Rt UB"])
+    gpio.writetable(rt_dir / os.path.basename(s.names.rts_csv(tstart1, tend1)),
+                    np.column_stack((Rts, coverage)), ["time", "Rt median", "Rt LB", "Rt UB", "GI coverage"])
+    runio.publish_plots(s, optionsRt, rolling_rt=True)
 
     # plot parameter estimates
 

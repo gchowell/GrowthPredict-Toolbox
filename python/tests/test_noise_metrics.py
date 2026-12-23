@@ -85,7 +85,7 @@ def test_negative_binomial_without_overdispersion_is_poisson_and_zero_mean_is_ha
     flat = np.array([10.0, 10, 10, 60])  # two zero means
     curves = AddErrorStructure(flat, 20000, 2, 1.0, 1, rng=np.random.default_rng(1))
     assert np.all(np.isfinite(curves))
-    assert curves[1, :].mean() < 0.01  # mean replaced by 0.001
+    assert np.all(curves[1:3, :] == 0)  # exact point mass at zero
     np.testing.assert_allclose(curves[3, :].var(ddof=1), 50, rtol=0.05)  # VAR = mean: Poisson
 
 

@@ -22,7 +22,8 @@ from scipy.optimize import Bounds, minimize
 from .errors import GrowthPredictError, warn
 from .models import growthIncidenceCurve
 from .objective import growthObjective
-from .utils import Struct, get_rng
+from .utils import Struct, get_rng, validate_time_grid
+from .counts import validate_count_observations
 
 __all__ = ["initialParams", "fit_model", "FitResult"]
 
@@ -210,11 +211,13 @@ _DEFAULT_OPTIM = {
 _ALGORITHMS = ("SLSQP", "L-BFGS-B")
 
 
-def _local_solve(fun, u0, nFree, optim):
+def _local_solve(fun, u0, nFree, optim, trace, attempt, start):
     """One bounded local minimization in the unit box (stand-in for ``fmincon``/sqp).
 
     Returns ``(u, g, exitflag)`` with MATLAB-like exit flags: 1 converged,
-    0 ran out of iterations or evaluations, -2 no usable point.
+    0 ran out of iterations or evaluations, -2 failed or no usable point.
+    Store native solver statuses alongside the mapped flags. A NaN status
+    means that the solver never returned, for example at our evaluation cap.
 
     SLSQP is run in rounds. Each round minimizes the objective divided by its
     value at the start of the round, because SLSQP, unlike fmincon, is not
@@ -254,10 +257,11 @@ def _local_solve(fun, u0, nFree, optim):
         options["maxls"] = 30
 
     u = np.minimum(np.maximum(np.asarray(u0, dtype=float).ravel(), 0.0), 1.0)
-    exitflag = -2
+    round_id = 0
+    exitflag = 0
     try:
         g_prev = counted(u) * scale[0]
-        for _ in range(max_rounds):
+        for round_id in range(1, max_rounds + 1):
             if not math.isfinite(g_prev) or iters_left <= 0:
                 break
             scale[0] = max(1.0, abs(g_prev))
@@ -270,47 +274,38 @@ def _local_solve(fun, u0, nFree, optim):
             iters_left -= int(getattr(res, "nit", 0))
             u_new = np.minimum(np.maximum(np.asarray(res.x, dtype=float), 0.0), 1.0)
             g_new = float(res.fun) * scale[0]
-            if not math.isfinite(g_new):
-                break
-            if algorithm == "SLSQP":
-                if res.status == 9:
-                    exitflag = 0  # iteration limit
-                elif res.success or res.status == 8:
-                    # status 8 ('positive directional derivative for linesearch') is how
-                    # SLSQP reports that no further descent is possible at the precision
-                    # of the finite-difference gradient.
-                    exitflag = 1
-                else:
-                    exitflag = -2
-            elif res.status == 0:
-                exitflag = 1  # converged on the function or projected-gradient test
-            elif res.status == 1:
-                exitflag = 0  # iteration or evaluation limit
-            else:
-                # status 2 (abnormal line-search termination) is how L-BFGS-B reports
-                # that no further descent is possible at the precision of the
-                # finite-difference gradient.
+            # SLSQP 8 and L-BFGS-B 2 are failed line searches. A stalled
+            # iteration limit is still a limit, even at a finite point.
+            limit_status = 9 if algorithm == "SLSQP" else 1
+            if not math.isfinite(_localUnbound(g_new)) or not np.isfinite(u_new).all():
+                exitflag = -2
+            elif res.success and res.status == 0:
                 exitflag = 1
+            else:
+                exitflag = 0 if res.status == limit_status else -2
+            trace.append((attempt, start, round_id, res.status, int(res.success), exitflag))
             improved = g_prev - g_new > 1e-8 * max(1.0, abs(g_new))
             if g_new <= g_prev:
                 u = u_new
                 g_prev = g_new
-            if exitflag < 0 or not improved:
-                if exitflag == 0 and not improved:
-                    exitflag = 1  # stalled at the precision of the objective
+            if exitflag < 0 or not improved or iters_left <= 0 or round_id == max_rounds:
+                if exitflag > 0:
+                    # Only the endpoint has a convergence certificate. A
+                    # finite-difference probe is never a converged solution.
+                    return u_new, g_new, exitflag
                 break
     except _EvaluationLimit:
         exitflag = 0
+        trace.append((attempt, start, round_id, np.nan, 0, exitflag))
 
-    # Return the best point visited (SLSQP can end on a point slightly worse
-    # than one it evaluated on the way).
+    # Preserve a finite nonconverged point solely as a diagnostic fallback.
     if counter["best_u"] is None or not math.isfinite(counter["best_g"]):
         return u, math.inf, -2
     u_best = np.minimum(np.maximum(counter["best_u"], 0.0), 1.0)
     return u_best, float(counter["best_g"]), exitflag
 
 
-def _multistart(fqs, starts_q, nFree, optim):
+def _multistart(fqs, starts_q, nFree, optim, trace, attempt):
     """Run the local solver from every start point (stand-in for ``MultiStart``).
 
     Returns ``(x, fval, exitflag, runs)``. ``runs`` holds one record per start;
@@ -321,9 +316,10 @@ def _multistart(fqs, starts_q, nFree, optim):
     runs = []
     for k in range(starts_q.shape[0]):
         try:
-            u, g, flag = _local_solve(fqs, starts_q[k], nFree, optim)
-        except Exception:  # a failure inside the local solver: skip this start
-            continue
+            u, g, flag = _local_solve(fqs, starts_q[k], nFree, optim, trace, attempt, k + 1)
+        except (FloatingPointError, OverflowError, np.linalg.LinAlgError):
+            trace.append((attempt, k + 1, 0, np.nan, 0, -2))
+            u, g, flag = starts_q[k], math.inf, -2
         runs.append(Struct(X=u, Fval=g, Exitflag=flag, X0=starts_q[k]))
 
     if not runs:
@@ -409,15 +405,18 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         ``fitDiagnostics`` holds the bounds, convergence flags, the share of
         converged starts that agree with the best one (``startAgreement``) and
         which estimated coordinates ended on a bound (``atLB``, ``atUB``).
-        ``freeIndex`` is zero-based.
+        ``freeIndex`` is zero-based. ``solverTrace`` rows include SciPy status,
+        success and the mapped flag, with one-based starts (0 for the
+        rescale pass). A missing status records an interrupted local call.
 
     Notes
     -----
     Interval of r. For the models with a free exponent p (GGM, GLM, GRM) r has
     units of cases^(1-p)/time and is searched in ``[1e-4, 10*max(y)]/DT``. For
     EXP, LM and RICH (p fixed at 1) it is within a factor 20 of the slope of
-    log incidence over the first 7 points; when the fit ends on that bound it
-    is repeated once with r in ``[1e-3, 10]`` and the better fit is kept
+    log incidence over the first 7 points. Flat or declining starts use
+    ``[1e-3, 10]/DT``. An active rate bound triggers one wider search
+    and the better converged fit is kept
     (``fitDiagnostics.rBoundsWidened``). Gompertz: a factor 10 either side of
     the guesses of :func:`initialParams`, per unit of time.
     """
@@ -432,6 +431,8 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
             "method1 is empty. It is set inside the options (options_fit / options_forecast).",
         )
 
+    if np.iscomplexobj(data1):
+        raise GrowthPredictError("GrowthPredict:fit_model:InvalidData", "Time and incidence must be real.")
     data1 = np.asarray(data1, dtype=float)
     if data1.ndim != 2 or data1.shape[1] < 2:
         raise GrowthPredictError(
@@ -445,7 +446,13 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     params0 = np.asarray(params0, dtype=float).ravel()
     fitopts = dict(fitopts) if isinstance(fitopts, dict) else None
 
+    validate_time_grid(data1)
+    if not isinstance(DT, (int, float, np.integer, np.floating)) or not np.isfinite(DT) or DT <= 0:
+        raise GrowthPredictError("GrowthPredict:fit_model:DT", "DT must be finite and positive.")
     timevect = data1[:, 0] * DT
+    # Use elapsed time even in autonomous models. Integrator step selection
+    # and estimation of the starting slope must not depend on calendar labels.
+    elapsed = (data1[:, 0] - data1[0, 0]) * DT
 
     I0 = data1[0, 1]  # initial condition
 
@@ -474,18 +481,17 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
 
     w = min(7, data1.shape[0])  # early window
 
-    if w < 2:  # degenerate: too few points
-        r0 = params0[0]
-        rlb, rub = 1e-3, 10.0
-    else:
-        y = np.maximum(data1[:w, 1], 0.5)  # guard zeros
-        b = np.polyfit(data1[:w, 0] * DT, np.log(y), 1)
-
-        if b[0] <= 0:
-            r0 = params0[0]  # no growth signal: keep supplied guess
-            rlb, rub = 1e-3, 10.0  # wide default
-        else:
-            r0 = b[0]
+    r0 = params0[0]
+    rlb, rub = 1e-3 / DT, 10.0 / DT
+    if w >= 2:
+        log_y = np.log(np.maximum(data1[:w, 1], 0.5))
+        t = elapsed[:w] - np.mean(elapsed[:w])
+        slope = np.dot(t, log_y - np.mean(log_y)) / np.dot(t, t)
+        # Test the dimensionless change across the early window. A tiny
+        # positive slope on an effectively flat start cannot set rate bounds.
+        tol = np.sqrt(np.finfo(float).eps) * max(1., np.max(np.abs(log_y)))
+        if slope * elapsed[w - 1] > tol:
+            r0 = slope
             rlb, rub = r0 / 20, r0 * 20
 
     # Models with a free growth exponent p (GGM, GLM, GRM): r has units of
@@ -711,8 +717,10 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     # Objective in original units.
     condition_on_first = bool(fixI0 == 1 and LB[4] == UB[4] == I0)
 
+    validate_count_observations(ydata, method1, condition_on_first)
+
     def f(Z):
-        return growthObjective(Z, timevect, ydata, flag1, method1, condition_on_first=condition_on_first)
+        return growthObjective(Z, elapsed, ydata, flag1, method1, condition_on_first=condition_on_first)
 
     def fq(U):
         return f(fromQ(U))
@@ -753,9 +761,11 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     flagg = -math.inf
     fval = math.inf
     P = z0.copy()
-    bestP = None
-    bestFval = math.inf
+    bestP = z0.copy() if math.isfinite(f0) else None
+    bestFval = f0 if bestP is not None else math.inf
+    inferior_attempts = 0
     startAgreement = math.nan
+    solver_trace = []
 
     if nFree == 0:
 
@@ -765,6 +775,10 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         bestP = z0.copy()
         bestFval = fval
         startAgreement = 1.0
+
+    elif int(optim["MaxIterations"]) <= 0 or int(optim["MaxFunctionEvaluations"]) <= 0:
+        # A zero budget is a diagnostic request. No local solver was run.
+        flagg = 0
 
     else:
 
@@ -777,9 +791,11 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
 
             if attempt > 1:
                 starts = makeStarts()
+                if bestP is not None:
+                    starts[-1] = bestP  # try to confirm the best finite point
                 initialguess = np.vstack([initialguess, starts])
 
-            Pq, fvalq, flagg, allmins = _multistart(fqs, toQ(starts), nFree, optim)
+            Pq, fvalq, flagg, allmins = _multistart(fqs, toQ(starts), nFree, optim, solver_trace, attempt)
 
             if Pq is None:
                 fval = math.inf
@@ -795,9 +811,16 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
                     bestFval = float(fv)
                     bestP = fromQ(allmins[idx].X)
                 okRun = np.array([r.Exitflag > 0 for r in allmins]) & np.isfinite(fvs)
-                if np.any(okRun):
+                # A local solver can report success on a flat, poor plateau
+                # even after a better point has already been evaluated.
+                # Retry from that point before accepting the fit. Use the
+                # same objective tolerance as startAgreement.
+                if flagg > 0 and fval > bestFval + 1e-4 * max(1, abs(bestFval)):
+                    flagg = 0
+                    inferior_attempts += 1
+                if flagg > 0 and np.any(okRun):
                     startAgreement = float(
-                        np.sum(okRun & (fvs <= bestFval + 1e-4 * max(1, abs(bestFval)))) / np.sum(okRun)
+                        np.sum(okRun & (fvs <= fval + 1e-4 * max(1, abs(fval)))) / np.sum(okRun)
                     )
 
     if flagg > 0 and not math.isfinite(fval):
@@ -807,7 +830,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         if bestP is not None:
             warn(
                 "GrowthPredict:fit_model:MultiStart",
-                "The multi-start did not converge cleanly after %d attempts; using the best local minimum found (fval = %g)."
+                "The multi-start did not converge cleanly after %d attempts; returning the best finite point for diagnostics (fval = %g)."
                 % (attempt, bestFval),
             )
             P = bestP
@@ -827,25 +850,27 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     # than a factor of 100, run one more local solve from P with the scale reset.
     rescale = Struct(run=False, scaleBefore=fscale, scaleAfter=fscale, exitflag=math.nan, improved=False)
     fscaleNew = max(abs(fval), 1.0)
-    if nFree > 0 and math.isfinite(fval) and (fscaleNew < 1e-2 * fscale or fscaleNew > 1e2 * fscale):
+    if nFree > 0 and flagg > 0 and math.isfinite(fval) and (fscaleNew < 1e-2 * fscale or fscaleNew > 1e2 * fscale):
         rescale.run = True
         rescale.scaleAfter = fscaleNew
         try:
-            qc, fc2, flc = _local_solve(lambda U: fqs(U, fscaleNew), toQ(P)[0], nFree, optim)
+            qc, fc2, flc = _local_solve(
+                lambda U: fqs(U, fscaleNew), toQ(P)[0], nFree, optim, solver_trace, attempt, 0
+            )
             fc2 = _localUnbound(fc2) * fscaleNew
             rescale.exitflag = flc
-            if math.isfinite(fc2) and fc2 < fval:
+            if flc > 0 and math.isfinite(fc2) and fc2 < fval:
                 P = fromQ(qc)
                 fval = fc2
                 rescale.improved = True
-        except Exception:
-            pass  # keep the multi-start point
+        except (FloatingPointError, OverflowError, np.linalg.LinAlgError):
+            solver_trace.append((attempt, 0, 0, np.nan, 0, -2))  # keep the multi-start point
         fscale = fscaleNew
 
     # Final evaluation: fval, fitcurve and residual from ONE call at the returned P.
     # This call raises if the curve cannot be evaluated.
     optimizerFval = fval
-    fval, fitcurve, _ = growthObjective(P, timevect, ydata, flag1, method1, full_output=True,
+    fval, fitcurve, _ = growthObjective(P, elapsed, ydata, flag1, method1, full_output=True,
                                        condition_on_first=condition_on_first)
 
     residual = fitcurve - ydata
@@ -866,7 +891,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     # comes from the slope of log incidence over the first 7 points; with small early
     # counts that slope can be far too small and the interval then excludes the
     # growth rate the rest of the window supports. When the fit lands on that bound,
-    # refit once from the current solution with r allowed in [1e-3, 10] and keep the
+    # refit once from the current solution with r allowed in [1e-3, 10]/DT and keep the
     # result if it is better. The widened bounds are returned in fitDiagnostics, so
     # bootstrap refits use them too.
     if (
@@ -874,14 +899,14 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         and not rBoundsUser
         and flag1 != 5
         and (atLB[0] or atUB[0])
-        and (LB[0] > 1e-3 or UB[0] < 10)
+        and (LB[0] > 1e-3 / DT or UB[0] < 10 / DT)
     ):
 
         wideopts = dict(fitopts) if fitopts is not None else {}
         wLB = LB.copy()
         wUB = UB.copy()
-        wLB[0] = min(LB[0], 1e-3)
-        wUB[0] = max(UB[0], 10)
+        wLB[0] = min(LB[0], 1e-3 / DT)
+        wUB[0] = max(UB[0], 10 / DT)
         wideopts["LB"] = wLB
         wideopts["UB"] = wUB
 
@@ -889,7 +914,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
             data1, P, fixI0, numstartpoints, DT, flagX, forecastingperiod, wideopts, method1=method1, rng=rng
         )
 
-        if res2.fval < fval:
+        if res2.flagg > 0 and (flagg <= 0 or res2.fval < fval):
             warn(
                 "GrowthPredict:fit_model:RBoundsWidened",
                 "The fit ended on the data-derived bound of r (%g in [%g, %g]); refitted with r in [%g, %g]: "
@@ -926,6 +951,10 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         finalObjective=fval,
         exitflag=flagg,
         attempts=attempt,
+        inferiorAttempts=inferior_attempts,
+        solverAlgorithm=str(optim["Algorithm"]).upper() if nFree else "fixed",
+        solverTraceColumns="attempt,start,round,status,success,exitflag",
+        solverTrace=np.asarray(solver_trace, dtype=float).reshape(-1, 6),
         startAgreement=startAgreement,
         numberOfStarts=int(starts.shape[0]),
         rescalePass=rescale,
@@ -943,8 +972,8 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
 
     else:
 
-        timevect2 = np.arange(data1[0, 0], data1[-1, 0] + forecastingperiod + 0.5) * DT
-
-        forecastcurve = growthIncidenceCurve(P, timevect2, flag1)
+        steps = np.arange(1, forecastingperiod + 1)
+        timevect2 = np.r_[timevect, (data1[-1, 0] + steps) * DT]
+        forecastcurve = growthIncidenceCurve(P, np.r_[elapsed, elapsed[-1] + steps * DT], flag1)
 
     return FitResult(P, residual, fitcurve, forecastcurve, timevect2, initialguess, fval, flagg, fitDiagnostics)

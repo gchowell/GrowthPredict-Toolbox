@@ -19,6 +19,7 @@ import numpy as np
 from scipy.io import loadmat, savemat
 
 from .metrics import ALPHAQUANTILES, BYHORIZON_COLUMNS, SUMMARY_COLUMNS
+from .runio import begin_run, finish_run
 from .utils import Struct, num2str
 
 QUANT_NAMES_RANKED = ["Q_%.3f" % q for q in ALPHAQUANTILES]

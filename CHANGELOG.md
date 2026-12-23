@@ -4,6 +4,18 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.4 (2026-12-22)
+
+Reliability update for both MATLAB and Python. The default local initial state, growth equations and latent saturation constraint are unchanged.
+
+- Flat opening data no longer collapse the automatic growth-rate bounds. Solver diagnostics retain termination details. Python respects unsuccessful local solver exits.
+- Runners use the effective first-observation conditioning in simulation and refits. They retry failed refits on the same data, record the outcomes and withhold inference if the observed fit or any refit remains unresolved.
+- Each invocation has a separate output directory. Plotters check the saved run, calibration values and generation-interval settings. Rolling reproduction-number exports identify the median and preserve coverage.
+- Input and scoring routines check unit spacing. Missing calibration outcomes and invalid count observations after differencing are rejected. Pending outcomes on an explicit grid remain unscored.
+- Negative-binomial likelihoods use stable arithmetic near the Poisson limit. Exact zero means are handled explicitly in fitting and simulation.
+
+**Rerun** analyses with flat starts, unsuccessful optimizations, conflicting initial-state settings, overlapping output files, changed generation intervals, invalid grids or counts, fitted zeros or large counts near the dispersion floor. Resolve reporting corrections before refitting.
+
 ## v1.2.3 (2026-12-17)
 
 The GitHub v1.2.2 archive identifies itself as 1.2.2rc1 in the Python package, citation file and documentation. This release aligns those version labels with the new tag. The fitting, bootstrapping and forecasting code is unchanged.

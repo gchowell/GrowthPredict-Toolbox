@@ -45,8 +45,8 @@ def AddErrorStructure(yi, M, dist1, factor1, d, rng=None, *, fixI0=1):
 
     Notes
     -----
-    A zero model mean is replaced by 0.001 for the negative binomial cases, a
-    negative binomial with no over-dispersion (VAR <= mean) is drawn as
+    Count draws are zero at zero mean. With no over-dispersion
+    (VAR <= mean), the negative binomial is drawn as
     Poisson, and non-finite draws stop with an error instead of entering the
     bootstrap data.
     """
@@ -82,7 +82,7 @@ def AddErrorStructure(yi, M, dist1, factor1, d, rng=None, *, fixI0=1):
 
             elif dist1 in (2, 3, 4, 5):
 
-                mean1 = np.maximum(means, 0.001)
+                mean1 = means
                 if dist1 == 2:  # negative binomial, VAR = factor1*mean
                     var1 = mean1 * factor1
                 elif dist1 == 3:  # negative binomial, VAR = mean + alpha*mean
@@ -135,9 +135,10 @@ def _negbin(rng, mean1, var1, M):
         over = var1 > mean1 * (1 + 1e-10)  # False also for NaN
         p1 = mean1 / var1
         r1 = mean1 * p1 / (1 - p1)
-    finite = np.isfinite(mean1)
+    finite = np.isfinite(mean1) & np.isfinite(var1)
+    out[mean1 == 0, :] = 0
 
-    rows_po = finite & ~over
+    rows_po = finite & (mean1 > 0) & ~over
     if np.any(rows_po):
         out[rows_po, :] = _poisson(rng, np.broadcast_to(mean1[rows_po][:, None], (int(rows_po.sum()), M)))
 

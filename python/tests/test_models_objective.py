@@ -147,19 +147,18 @@ def test_negative_binomial_objectives_match_scipy(method1, alpha, d):
     assert math.isclose(growthObjectiveValue(MU, Y, method1, alpha, d) + LOGFACT, full, rel_tol=1e-10)
 
 
-def test_zero_mean_is_replaced_and_invalid_input_is_rejected():
+def test_zero_mean_is_exact_and_invalid_input_is_rejected():
     mu = MU.copy()
     mu[1] = 0
-    ref = MU.copy()
-    ref[1] = 0.001
-    assert math.isclose(growthObjectiveValue(mu, Y, 1), growthObjectiveValue(ref, Y, 1))
+    # A zero count at zero mean adds zero to the NLL.
+    assert math.isclose(growthObjectiveValue(mu, Y, 1), -poisson.logpmf(Y, mu).sum() - LOGFACT)
+    assert growthObjectiveValue(np.zeros_like(MU), Y, 0) == np.sum(Y**2)
 
     for args, ident in (
         ((MU[:-1], Y, 0), "GrowthPredict:growthObjectiveValue:InvalidInput"),
         (([], [], 0), "GrowthPredict:growthObjectiveValue:InvalidInput"),
         ((np.where(MU > 40, np.nan, MU), Y, 0), "GrowthPredict:growthObjectiveValue:InvalidInput"),
         ((-MU, Y, 0), "GrowthPredict:growthObjectiveValue:NegativeCurve"),
-        ((np.zeros_like(MU), Y, 0), "GrowthPredict:growthObjectiveValue:ZeroCurve"),
         ((MU, Y, 2), "GrowthPredict:growthObjectiveValue:UnsupportedMethod"),
         ((MU, Y, 3, 0.0), "GrowthPredict:growthObjectiveValue:InvalidObjective"),
     ):

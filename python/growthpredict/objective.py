@@ -9,8 +9,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.special import gammaln
 
+from .counts import negbin_nll, validate_count_observations
 from .errors import GrowthPredictError
 from .models import growthIncidenceCurve
 
@@ -29,10 +29,9 @@ def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0, *, c
 
     The likelihoods leave out the term that depends only on the data,
     ``sum(log(y!))``; :func:`growthpredict.aicc.growthAICcCountAdjustment` adds
-    it back for AICc. The negative binomial sums are evaluated with
-    ``gammaln(y+m) - gammaln(m)``. Exact zeros of the fitted curve are replaced
-    by 0.001. Invalid input or a non-finite score raises
-    :class:`GrowthPredictError`; :func:`growthObjective` maps that to ``inf``.
+    it back for AICc. Zero means are exact. A positive count at zero
+    mean has infinite negative log-likelihood. Invalid observations
+    raise :class:`GrowthPredictError`.
     """
     yfit = np.asarray(fitcurve)
     ydata = np.asarray(observations)
@@ -50,6 +49,7 @@ def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0, *, c
     if not invalid:
         yfit = yfit.astype(float).ravel()
         ydata = ydata.astype(float).ravel()
+        validate_count_observations(ydata, method1, condition_on_first)
         invalid = not (np.all(np.isfinite(yfit)) and np.all(np.isfinite(ydata)))
     if invalid:
         raise GrowthPredictError(
@@ -62,73 +62,32 @@ def growthObjectiveValue(fitcurve, observations, method1, alpha=1.0, d=1.0, *, c
             "GrowthPredict:growthObjectiveValue:NegativeCurve",
             "The fitted incidence curve must be nonnegative.",
         )
-    if np.sum(yfit) == 0:
-        raise GrowthPredictError(
-            "GrowthPredict:growthObjectiveValue:ZeroCurve",
-            "The fitted curve is identically zero.",
-        )
 
     if condition_on_first:
         yfit, ydata = yfit[1:], ydata[1:]
 
-    yfit = np.where(yfit == 0, 0.001, yfit)  # allows the logarithms below
-    yg = np.maximum(ydata, 0)  # argument of the gamma terms
-
     with np.errstate(all="ignore"):
-
-        if method1 == 0:  # least squares
-
+        if method1 == 0:
             objfunction = np.sum((ydata - yfit) ** 2)
-
-        elif method1 == 1:  # Poisson
-
-            objfunction = -np.sum(ydata * np.log(yfit) - yfit)
-
-        elif method1 == 3:  # negative binomial, VAR = mean + alpha*mean
-
-            m = yfit / alpha
-            objfunction = -np.sum(
-                gammaln(yg + m) - gammaln(m) + ydata * np.log(alpha) - (ydata + m) * np.log(1 + alpha)
-            )
-
-        elif method1 == 4:  # negative binomial, VAR = mean + alpha*mean^2
-
-            m = 1 / alpha
-            objfunction = -np.sum(
-                gammaln(yg + m)
-                - gammaln(m)
-                + ydata * np.log(alpha * yfit)
-                - (ydata + m) * np.log(1 + alpha * yfit)
-            )
-
-        elif method1 == 5:  # negative binomial, VAR = mean + alpha*mean^d
-
-            log_odds = np.log(alpha) + (d - 1) * np.log(yfit)
-            log_size = np.log(yfit) - log_odds
-            # For large shape the two log-gammas cancel. Expand the log of
-            # the rising factorial around its Poisson limit in this region.
-            large = log_size > np.log(1e6 * np.maximum(1, yg)**2)
-            terms = np.zeros_like(yfit)
-            inv = np.exp(-log_size[large])
-            y = yg[large]
-            correction = y*(y-1)*inv/2 - y*(y-1)*(2*y-1)*inv**2/12
-            v = np.exp(log_odds[large])
-            ratio = np.ones_like(v)
-            np.divide(np.log1p(v), v, out=ratio, where=v != 0)
-            terms[large] = (correction + y*np.log(yfit[large]) - y*np.log1p(v)
-                            - yfit[large]*ratio)
-            # Small shape: log Gamma(m) = log Gamma(1+m) - log(m).
-            # Keep log(m) even if exp(log(m)) underflows.
-            m = np.exp(log_size[~large])
-            y = yg[~large]
-            log_rising = np.zeros_like(m)
-            pos = y > 0
-            log_rising[pos] = (gammaln(m[pos]+y[pos]) - gammaln(1+m[pos])
-                               + log_size[~large][pos])
-            terms[~large] = (log_rising - ydata[~large]*np.logaddexp(0, -log_odds[~large])
-                             - m*np.logaddexp(0, log_odds[~large]))
-            objfunction = -terms.sum()
-
+        elif method1 in (1, 3, 4, 5):
+            if method1 != 1:
+                power = 1 if method1 == 3 else (2 if method1 == 4 else d)
+                if not (np.isfinite(alpha) and alpha > 0 and np.isfinite(power) and power > 0):
+                    raise GrowthPredictError(
+                        "GrowthPredict:growthObjectiveValue:InvalidObjective",
+                        "Negative-binomial dispersion and power must be finite and positive.",
+                    )
+            # Degenerate count law at mean zero. A zero observation
+            # contributes zero, a positive observation is impossible.
+            zero = yfit == 0
+            if np.any(zero):
+                if np.any(ydata[zero] > 0):
+                    return math.inf
+                yfit, ydata = yfit[~zero], ydata[~zero]
+            if method1 == 1:
+                objfunction = np.sum(yfit - ydata * np.log(yfit))
+            else:
+                objfunction = negbin_nll(yfit, ydata, alpha, power)
         else:
             raise GrowthPredictError(
                 "GrowthPredict:growthObjectiveValue:UnsupportedMethod",
@@ -172,6 +131,11 @@ def growthObjective(z, tvec, ydata, flag1, method1, full_output=False, *, condit
         return math.inf
 
     if full_output:
+        if not math.isfinite(objfunction):
+            raise GrowthPredictError(
+                "GrowthPredict:growthObjectiveValue:InvalidObjective",
+                "A positive observation has zero fitted mean.",
+            )
         return objfunction, fitcurve, C
     return objfunction
 

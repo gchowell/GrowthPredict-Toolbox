@@ -12,88 +12,62 @@ function objfunction = growthObjectiveValue(fitcurve, observations, method1, alp
 %   The likelihoods leave out the term that depends only on the data,
 %   sum(log(y!)); growthAICcCountAdjustment adds it back for AICc.
 %
-%   Same formulas as the former plotModifiedLogisticGrowthMethods1, with two
-%   changes (ported from quantdiffObjectiveValue in QuantDiffForecast):
-%     * the negative binomial sums  sum_{j=0}^{y-1} log(j+m)  are evaluated as
-%       gammaln(y+m) - gammaln(m). For integer y the value is identical; the
-%       cost no longer grows with the number of cases. For non-integer y the
-%       gamma form is the continuous extension of the likelihood (the loop
-%       silently truncated y).
-%     * invalid input or a non-finite / complex score raises an error instead
-%       of returning a number; growthObjective maps that to Inf.
-%   Exact zeros of the fitted curve are replaced by 0.001, as before.
+%   Zero means are exact. A positive count at zero mean has infinite
+%   negative log-likelihood. Invalid observations raise an error.
+if nargin < 4, alpha = 1; end
+if nargin < 5, d = 1; end
+if nargin < 6, conditionOnFirst = false; end
 
 if ~isvector(fitcurve) || ~isvector(observations) || isempty(fitcurve) || ...
         numel(fitcurve) ~= numel(observations) || ...
         ~isreal(fitcurve) || ~isreal(observations) || ...
-        any(~isfinite(fitcurve(:))) || any(~isfinite(observations(:)))
+        any(~isfinite(fitcurve(:)))
     error('GrowthPredict:growthObjectiveValue:InvalidInput', ...
         'A score requires matching finite real observation and curve vectors.');
 end
 
-yfit  = fitcurve(:);
-ydata = observations(:);
+yfit  = double(fitcurve(:));
+ydata = double(observations(:));
+growthValidateCounts(ydata, method1, conditionOnFirst);
+if any(~isfinite(ydata))
+    error('GrowthPredict:growthObjectiveValue:InvalidInput', ...
+        'A score requires matching finite real observation and curve vectors.');
+end
 
 if any(yfit < 0)
     error('GrowthPredict:growthObjectiveValue:NegativeCurve', ...
         'The fitted incidence curve must be nonnegative.');
 end
-if sum(yfit) == 0
-    error('GrowthPredict:growthObjectiveValue:ZeroCurve', ...
-        'The fitted curve is identically zero.');
-end
 
-if nargin >= 6 && conditionOnFirst
+if conditionOnFirst
     yfit = yfit(2:end);
     ydata = ydata(2:end);
 end
-yfit(yfit == 0) = 0.001;   % allows the logarithms below
-yg = max(ydata, 0);        % argument of the gamma terms
-
 switch method1
-
-    case 0  % least squares
-
+    case 0
         objfunction = sum((ydata - yfit).^2);
-
-    case 1  % Poisson
-
-        objfunction = -sum(ydata .* log(yfit) - yfit);
-
-    case 3  % negative binomial, VAR = mean + alpha*mean
-
-        m = yfit ./ alpha;
-        objfunction = -sum(gammaln(yg + m) - gammaln(m) ...
-            + ydata .* log(alpha) - (ydata + m) .* log(1 + alpha));
-
-    case 4  % negative binomial, VAR = mean + alpha*mean^2
-
-        m = 1 / alpha;
-        objfunction = -sum(gammaln(yg + m) - gammaln(m) ...
-            + ydata .* log(alpha .* yfit) - (ydata + m) .* log(1 + alpha .* yfit));
-
-    case 5  % negative binomial, VAR = mean + alpha*mean^d
-
-        logOdds = log(alpha) + (d-1).*log(yfit);
-        logSize = log(yfit)-logOdds;
-        large = logSize > log(1e6*max(1,yg).^2);
-        terms = zeros(size(yfit));
-        % Large shape: avoid subtracting almost identical log-gammas.
-        invSize = exp(-logSize(large));
-        y = yg(large);
-        correction = y.*(y-1).*invSize/2 - y.*(y-1).*(2*y-1).*invSize.^2/12;
-        v = exp(logOdds(large));
-        ratio = ones(size(v)); nz = v~=0;
-        ratio(nz) = log1p(v(nz))./v(nz);
-        terms(large) = correction + y.*log(yfit(large)) - y.*log1p(v) - yfit(large).*ratio;
-        % Small shape: retain log(size) even if size underflows.
-        lm = logSize(~large); m = exp(lm); x = logOdds(~large); y = yg(~large);
-        rising = zeros(size(m)); pos = y>0;
-        rising(pos) = gammaln(m(pos)+y(pos)) - gammaln(1+m(pos)) + lm(pos);
-        soft = log1p(exp(-abs(x)));
-        terms(~large) = rising - ydata(~large).*(max(-x,0)+soft) - m.*(max(x,0)+soft);
-        objfunction = -sum(terms);
-
+    case {1, 3, 4, 5}
+        if method1 ~= 1
+            if method1 == 3, d = 1; elseif method1 == 4, d = 2; end
+            if ~isscalar(alpha) || ~isreal(alpha) || ~isfinite(alpha) || alpha <= 0 || ...
+                    ~isscalar(d) || ~isreal(d) || ~isfinite(d) || d <= 0
+                error('GrowthPredict:growthObjectiveValue:InvalidObjective', ...
+                    'Negative-binomial dispersion and power must be finite and positive.');
+            end
+        end
+        % At zero mean the count distribution puts all mass at zero.
+        zero = yfit == 0;
+        if any(ydata(zero) > 0)
+            objfunction = Inf;
+            return
+        end
+        yfit = yfit(~zero);
+        ydata = ydata(~zero);
+        if method1 == 1
+            objfunction = sum(yfit - ydata .* log(yfit));
+        else
+            objfunction = negbinNLL(yfit, ydata, alpha, d);
+        end
     otherwise
         error('GrowthPredict:growthObjectiveValue:UnsupportedMethod', ...
             'method1 = %g is not supported; use 0, 1, 3, 4 or 5.', method1);
@@ -105,4 +79,50 @@ if ~isscalar(objfunction) || ~isreal(objfunction) || ~isfinite(objfunction)
         'The parameters do not give a finite real objective.');
 end
 
+end
+
+function nll = negbinNLL(mu, y, alpha, d)
+% NLL excluding log(y!), for mu > 0 and variance mu + alpha*mu^d.
+% v = alpha * mu^(d-1), m = mu/v. Work per row is independent of y.
+logMu = log(mu);
+logV = log(alpha) + (d-1).*logMu;
+logM = logMu-logV;
+large = logM >= log(256);
+terms = zeros(size(mu));
+
+if any(large)
+    % Stirling expansion of log Gamma(m+y) - log Gamma(m) - y*log(m).
+    % At m >= 256 the first omitted term is <= 1/(1260*256^5).
+    % Inverse shape handles even m beyond floating-point range.
+    k = y(large);
+    invM = exp(-logM(large));
+    x = k.*invM;
+    invNext = invM./(1+x);
+    correction = k.*(log1pRatio(x)-1) + (k-.5).*log1p(x) ...
+        + (invNext-invM)/12 - (invNext.^3-invM.^3)/360;
+    v = exp(logV(large));
+    terms(large) = correction + k.*(logMu(large)-log1p(v)) - mu(large).*log1pRatio(v);
+end
+
+if any(~large)
+    % Gamma(m) = Gamma(1+m)/m remains stable for tiny shape. At
+    % k=0 the rising factorial is exactly one, even when m underflows.
+    lm = logM(~large);
+    m = exp(lm);
+    k = y(~large);
+    rising = zeros(size(m));
+    pos = k > 0;
+    rising(pos) = gammaln(m(pos)+k(pos)) - gammaln(1+m(pos)) + lm(pos);
+    x = logV(~large);
+    soft = log1p(exp(-abs(x)));
+    terms(~large) = rising - k.*(max(-x,0)+soft) - m.*(max(x,0)+soft);
+end
+nll = -sum(terms);
+end
+
+function ratio = log1pRatio(v)
+% Extend log(1+v)/v continuously to v=0.
+ratio = ones(size(v));
+nz = v ~= 0;
+ratio(nz) = log1p(v(nz))./v(nz);
 end

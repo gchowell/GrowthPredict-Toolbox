@@ -5,7 +5,7 @@ Python port of ``Run_Fit_GrowthModels.m`` and ``Run_Forecasting_GrowthModels.m``
 The two MATLAB runners share almost all of their code; here both call one
 implementation, :func:`_run`, and differ only where the MATLAB files differ.
 
-Outputs are written to ``./output`` with the MATLAB file names: one MAT file
+Completed runs are archived separately in ``./output/runs`` with the MATLAB file names: one MAT file
 per window (``Forecast-growthModel-*.mat``, written with ``scipy.io.savemat``),
 MAT files with the rolling summaries, and the CSV files
 ``parameters-``, ``MCSES-``, ``SCIS-``, ``diagnostics-``, ``AICcs-``,
@@ -35,7 +35,7 @@ from .metrics import (
 )
 from .noise import AddErrorStructure, estimatePearsonDispersion
 from .options import options_fit, options_forecast, resolve_options
-from .utils import adjustLastWindowStart, get_rng, load_timeseries, quantile
+from .utils import adjustLastWindowStart, get_rng, load_timeseries, quantile, validate_window_data
 
 __all__ = ["Run_Fit_GrowthModels", "Run_Forecasting_GrowthModels"]
 
@@ -228,6 +228,8 @@ def _run(
         )
     baselineWindow = int(baselineWindow)
 
+    if not np.isfinite(opts.B) or opts.B < 1 or opts.B != int(opts.B):
+        raise GrowthPredictError("GrowthPredict:BootstrapSize", "B must be a positive integer.")
     M = int(opts.B)  # number of bootstrap realizations to characterize parameter uncertainty
 
     # <==============================================================================>
@@ -251,7 +253,7 @@ def _run(
 
     if forecast_mode:
         getperformance = bool(opts.getperformance)
-        forecastingperiod = int(opts.forecastingperiod if forecastingperiod_pass is None else forecastingperiod_pass)
+        forecastingperiod = _index(opts.forecastingperiod if forecastingperiod_pass is None else forecastingperiod_pass)
     else:
         getperformance = True
         forecastingperiod = 0
@@ -260,9 +262,9 @@ def _run(
     # <========================== Parameters of the rolling window analysis =============>
     # <==================================================================================>
 
-    tstart1 = int(opts.tstart1 if tstart1_pass is None else tstart1_pass)
-    tend1 = int(opts.tend1 if tend1_pass is None else tend1_pass)
-    windowsize1 = int(opts.windowsize1 if windowsize1_pass is None else windowsize1_pass)
+    tstart1 = _index(opts.tstart1 if tstart1_pass is None else tstart1_pass)
+    tend1 = _index(opts.tend1 if tend1_pass is None else tend1_pass)
+    windowsize1 = _index(opts.windowsize1 if windowsize1_pass is None else windowsize1_pass)
 
 
     # <==================================================================================>
@@ -281,6 +283,8 @@ def _run(
         )
     }  # fmt: skip
 
+    if tstart1 < 1 or tend1 < 1 or windowsize1 < 3 or forecastingperiod < 0:
+        raise GrowthPredictError("GrowthPredict:windows", "Use positive starts, at least three rows and a nonnegative horizon.")
     nrows = data.shape[0]
 
     tend1, tend1Adjusted = adjustLastWindowStart(tend1, windowsize1, nrows)
@@ -296,6 +300,10 @@ def _run(
         )
         return np.zeros((0, 5)), np.zeros((0, 0)), np.zeros((0, 12)), np.zeros((0, 15))
 
+    use_default_initial = validate_window_data(
+        data, tstart1, tend1, windowsize1, forecastingperiod, method1, fixI0, fitopts)
+    output_dir = gpio.begin_run(output_dir, mode, opts, data, cadfilename1, tstart1, tend1,
+                                windowsize1, forecastingperiod, fitopts, baselineWindow, rng)
     names = gpio.OutputNames(
         output_dir, cadfilename1, flag1, fixI0, method1, dist1, windowsize1, forecastingperiod, caddisease, datatype
     )
@@ -305,6 +313,7 @@ def _run(
     # Bootstrap counts across all rolling windows (reporting only).
     requestedBootstrap = M * len(windows)
     acceptedBootstrap = 0
+    status_rows = []
 
     fit_model1 = np.zeros((0, 0))
     forecast_model1 = np.zeros((0, 0))
@@ -325,7 +334,7 @@ def _run(
         timevect_all = DT * data[i - 1 :, 0]
 
         # first data point cannot be zero
-        if fixI0 == 1 and datac[0] == 0:
+        if use_default_initial and datac[0] == 0:
             warn(
                 "GrowthPredict:FirstPointZero",
                 "Window %d: the first data point is zero; it is replaced by 0.01 for the fit. "
@@ -346,7 +355,13 @@ def _run(
         fitDiagnostics_model1d = fit_d.fitDiagnostics
         initialguess = fit_d.initialguess
 
-        conditioned = fitDiagnostics_model1d.conditionOnFirst
+        if not _accepted(fit_d):
+            path = os.path.join(output_dir, f"failed-observed-{i}.mat")
+            gpio.save_mat(path, dict(i=i, fval=fval, exitflag_model1d=exitflag_model1d,
+                                     fitDiagnostics_model1d=fitDiagnostics_model1d))
+            raise GrowthPredictError("GrowthPredict:ObservedFitFailed",
+                                     f"Window {i}: observed fit did not converge. No inference issued. See {path}")
+        conditioned = bool(fitDiagnostics_model1d.conditionOnFirst)
         numparams = fitDiagnostics_model1d.nFree + int(method1 == 0)
         # getAICc raises GrowthPredict:getAICc:tooFewData when the window has fewer
         # than k + 2 informative observations. One rule for both runners (before
@@ -464,20 +479,45 @@ def _run(
 
         timevect2 = timevect1
 
+        # Keep both attempts for audit. Never replace a difficult dataset by a
+        # different random draw, or include a fallback fit in a percentile.
+        bootExitflag = np.full((M, 2), np.nan)
+        bootFval = np.full((M, 2), np.nan)
+        bootAttempts = np.zeros((M, 2))
+        bootAccepted = np.zeros(M, dtype=bool)
+        bootErrors = np.full((M, 2), "", dtype=object)
         for j in range(M):
-
-            f_model1_sim = AddErrorStructure(cumfit, 1, dist1_boot, factor1, d, rng=rng, fixI0=fixI0)[:, 0]
-
+            f_model1_sim = AddErrorStructure(cumfit, 1, dist1_boot, factor1, d, rng=rng, fixI0=conditioned)[:, 0]
             f_model1_sims[:, j] = f_model1_sim
-
-            # Fit the model to the bootstrap data
-            # raw time index: fit_model applies DT itself (timevect1 is already DT*index)
             data1b = np.column_stack([data[t_window, 0], f_model1_sim])
-
-            fit_b = fit_model(
-                data1b, P_model1d, fixI0, numstartpoints_boot, DT, flag1, forecastingperiod, fitopts_boot,
-                method1=method1, rng=rng,
-            )  # fmt: skip
+            seed = P_model1d
+            for retry, starts in enumerate((numstartpoints_boot, max(3, numstartpoints_boot))):
+                refit_opts = fitopts_boot
+                if retry:
+                    # A smaller step can resolve a stalled search in scaled
+                    # coordinates. Keep any explicit step and solver budgets.
+                    optim = dict(fitopts_boot.get("optimOptions") or {})
+                    optim.setdefault("FiniteDifferenceStepSize", 1e-8)
+                    refit_opts = dict(fitopts_boot, optimOptions=optim)
+                try:
+                    fit_b = fit_model(data1b, seed, int(conditioned), starts, DT, flag1,
+                                      forecastingperiod, refit_opts, method1=method1, rng=rng)
+                except GrowthPredictError as exc:
+                    if exc.identifier not in _RETRYABLE:
+                        raise
+                    bootExitflag[j, retry] = -np.inf
+                    bootErrors[j, retry] = exc.identifier
+                    continue
+                bootExitflag[j, retry] = fit_b.flagg
+                bootFval[j, retry] = fit_b.fval
+                bootAttempts[j, retry] = fit_b.fitDiagnostics.attempts
+                if _accepted(fit_b):
+                    bootAccepted[j] = True
+                    break
+                if np.isfinite(fit_b.fval) and np.isfinite(fit_b.P).all():
+                    seed = fit_b.P
+            if not bootAccepted[j]:
+                continue
 
             P_model1 = fit_b.P
             forecastcurve_model1 = fit_b.forecastcurve
@@ -487,7 +527,7 @@ def _run(
             # refits still receive the unchanged physical parameter box.
             bootLB[j, :] = fit_b.fitDiagnostics.effectiveLB
             bootUB[j, :] = fit_b.fitDiagnostics.UB
-            acceptedBootstrap += int(fit_b.flagg > 0 and np.isfinite(fit_b.fval))
+            acceptedBootstrap += 1
 
             fit_model1[:, j] = fit_b.fitcurve
 
@@ -496,20 +536,31 @@ def _run(
             if method1 == 0:
 
                 noisy = AddErrorStructure(
-                    np.cumsum(forecastcurve_model1), 20, dist1_boot, factor1, 0, rng=rng, fixI0=fixI0
+                    np.cumsum(forecastcurve_model1), 20, dist1_boot, factor1, 0, rng=rng, fixI0=conditioned
                 )
 
             else:
 
                 noisy = AddErrorStructure(
-                    np.cumsum(forecastcurve_model1), 20, dist1_boot, P_model1[-2], P_model1[-1], rng=rng, fixI0=fixI0
+                    np.cumsum(forecastcurve_model1), 20, dist1_boot, P_model1[-2], P_model1[-1], rng=rng, fixI0=conditioned
                 )
 
             forecast_model12[:, 20 * j : 20 * (j + 1)] = noisy
 
             Phatss_model1[j, :] = P_model1
 
-        # end bootstrapping loop
+        bootstrap_status = dict(bootExitflag=bootExitflag, bootFval=bootFval,
+                                bootAttempts=bootAttempts, bootAccepted=bootAccepted[:, None],
+                                bootErrors=bootErrors, effectiveConditionOnFirst=conditioned)
+        accepted = int(bootAccepted.sum())
+        retried = int(np.count_nonzero(~np.isnan(bootExitflag[:, 1])))
+        if accepted != M:
+            path = os.path.join(output_dir, f"failed-bootstrap-{i}.mat")
+            gpio.save_mat(path, dict(i=i, M=M, f_model1_sims=f_model1_sims, **bootstrap_status))
+            raise GrowthPredictError("GrowthPredict:BootstrapIncomplete",
+                                     f"Window {i}: {M-accepted} of {M} refits unresolved after retry. "
+                                     f"No intervals issued. See {path}")
+        status_rows.append([i, exitflag_model1d, int(conditioned), M, accepted, retried, M-accepted])
 
         datalatest = data[i - 1 :, 0:2]
 
@@ -694,6 +745,7 @@ def _run(
 
         window = dict(
             # settings
+            run_id=os.path.basename(output_dir), **bootstrap_status,
             cadfilename1=cadfilename1, caddisease=caddisease, datatype=datatype, method1=method1, dist1=dist1,
             dist1_boot=dist1_boot, poissonFallback=poissonFallback, numstartpoints=numstartpoints,
             numstartpoints_boot=numstartpoints_boot, M=M, flag1=flag1, model_name1=model_name1, fixI0=fixI0,
@@ -781,6 +833,9 @@ def _run(
     gpio.write_rolling_tables(names, tstart1, tend1, method1, summary)
 
     gpio.write_diagnostics_table(names, tstart1, tend1, summary)
+    gpio.writetable(names.rolling_csv("bootstrap-status-rollingwindow", tstart1, tend1),
+                    np.asarray(status_rows), ["time", "observed_exitflag", "condition_on_first",
+                                              "requested", "accepted", "retried", "unresolved"])
 
     gpio.write_performance_calibration(names, tstart1, tend1, windowsize1, summary)
 
@@ -805,12 +860,34 @@ def _run(
         if forecast_mode and getperformance and summaryByHorizon.shape[0] > 0:
             print_summary_by_horizon(summaryByHorizon)
 
+    gpio.finish_run(output_dir, verbose)
     return AICcs, (forecast_model1 if forecast_mode else fit_model1), scoresByHorizon, summaryByHorizon
 
 
 # <============================================================================>
 # <================================ Helpers ===================================>
 # <============================================================================>
+
+
+def _index(value):
+    if (not isinstance(value, (int, float, np.integer, np.floating)) or isinstance(value, bool)
+            or not np.isfinite(value) or value != int(value)):
+        raise GrowthPredictError("GrowthPredict:windows", "Window indices and horizons must be finite integers.")
+    return int(value)
+
+
+_RETRYABLE = {
+    "GrowthPredict:fit_model:MaxAttemptsReached",
+    "GrowthPredict:growthIncidenceCurve:InvalidTrajectory",
+    "GrowthPredict:growthObjectiveValue:InvalidObjective",
+    "GrowthPredict:growthObjectiveValue:ZeroCurve",
+}
+
+
+def _accepted(result):
+    return (np.isfinite(result.flagg) and result.flagg > 0 and np.isfinite(result.fval)
+            and np.isfinite(result.P).all() and np.isfinite(result.forecastcurve).all()
+            and np.isfinite(result.fitcurve).all())
 
 
 def _join(mask):

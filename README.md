@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.3.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.4.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -116,7 +116,9 @@ Place a numeric, headerless, two-column text file in `input/`. Set `cadfilename1
 | 1 | Ordered time index with unit spacing, such as `0, 1, 2, …`. One step represents one day for daily data or one week for weekly data. |
 | 2 | Incidence during each interval. Use nonnegative integer observations for Poisson or negative-binomial likelihoods. Resolve missing intervals and reporting corrections before fitting. |
 
-For **cumulative** observations, begin the filename with `cumulative` (case-insensitive). The loader keeps the first value and differences subsequent rows, giving `[C(1); diff(C)]`. If the first count includes events from before the first observation interval, prepare the incidence series explicitly. With a fixed initial state, a zero in the first row of a calibration window triggers a warning and the runners use a starting value of `0.01`. When estimating the initial state, the fit retains an observed zero.
+For **cumulative** observations, begin the filename with `cumulative` (case-insensitive). The loader keeps the first value and differences subsequent rows, giving `[C(1); diff(C)]`. If the first count includes events from before the first observation interval, prepare the incidence series explicitly. With the default fixed initial state, a zero in the first row of a calibration window triggers a warning and the runners use a starting value of `0.01`. When estimating the initial state, the fit retains an observed zero.
+
+Every input time must be finite and advance by one. Use an explicit row with a `NaN` outcome for a pending target inside the forecast period. Trailing future rows may be absent. A pending row cannot be part of a calibration window. For cumulative data, differencing across a missing value also makes the following increment unavailable. Count methods 1, 3, 4 and 5 check the resulting incidence, including known targets. An initial state conditioned on by the fit is excluded from the count likelihood. Negative corrections and fractional counts in informative rows raise an error identifying the row. Least squares still supports continuous observations.
 
 ## Growth models
 
@@ -144,7 +146,7 @@ The numerical gap is $10^{-6}$ times the larger of 1 and the lower bound on $I_0
 
 Supplied `LB` and `UB` are in physical units and intersect the feasible domain. The original fit's box is reused in every refit. Diagnostics record `kBoundMode`, `kGap` and `effectiveLB`. The last field and the bootstrap `bootLB` rows report the effective lower limit at the returned initial state. Estimates and confidence limits remain in counts. A rolling window uses the model's own initial state and time origin.
 
-To reproduce the v1.2.1 lower bound, pass `struct('kBoundMode','legacy')` as the last argument of either runner. For example, use `Run_Fit_GrowthModels(1,1,20,[],struct('kBoundMode','legacy'))`. The legacy floor is the larger of 20 and the sum of absolute observations. Archive the output before changing modes because both use the same filenames. Numerical examples and figures from earlier releases use the legacy rule.
+To reproduce the v1.2.1 lower bound, pass `struct('kBoundMode','legacy')` as the last argument of either runner. For example, use `Run_Fit_GrowthModels(1,1,20,[],struct('kBoundMode','legacy'))`. The legacy floor is the larger of 20 and the sum of absolute observations. Keep the run directory for each mode because the flat filenames omit the mode. Numerical examples and figures from earlier releases use the legacy rule.
 
 ### Model fitting
 
@@ -162,15 +164,15 @@ For likelihood fits, the options functions set `dist1` automatically. For least 
 
 ### Optimization and bootstrap
 
-The optimizer searches the free parameters in scaled coordinates, using a log scale for positive free $r$, $K$ and $\alpha$ by default. For the observed data, `numstartpoints` sets the number of starts distributed across the parameter bounds. The solver adds the initial guess and up to three perturbations of it. The bounds of $r$ depend on the model. When $p$ is estimated (generalized growth, generalized logistic and generalized Richards), $r$ has units of cases$^{1-p}$ per unit time and is searched between $10^{-4}$ and 10 times the largest observation in the window. For the exponential, logistic and Richards models ($p$ fixed at 1), $r$ is searched within a factor of 20 of the early slope of log incidence, and if that bound limits the fit the solver retries with wider bounds and retains an improved fit. For the Gompertz model, $r$ and $a$ are searched within a factor of 10 of their initial guesses, without a retry. To set the interval yourself, pass a struct as the last argument of either runner, for example `Run_Fit_GrowthModels(1, 1, 20, [], struct('rBounds', [1e-3 50]))`. [Optimizer](forecasting_growthmodels%20code/fit_model.m)
+The optimizer searches the free parameters in scaled coordinates, using a log scale for positive free $r$, $K$ and $\alpha$ by default. For the observed data, `numstartpoints` sets the number of starts distributed across the parameter bounds. The solver adds the initial guess and up to three perturbations of it. The bounds of $r$ depend on the model. When $p$ is estimated (generalized growth, generalized logistic and generalized Richards), $r$ has units of cases$^{1-p}$ per unit time and is searched between $10^{-4}$ and 10 times the largest observation in the window. For the exponential, logistic and Richards models ($p$ fixed at 1), $r$ is searched within a factor of 20 of a positive early log-incidence slope. A flat or decreasing start uses the wider interval $[0.001,10]/\mathrm{DT}$. Elapsed time is used internally. If a rate bound limits the fit the solver retries with wider bounds and retains an improved fit. For the Gompertz model, $r$ and $a$ are searched within a factor of 10 of their initial guesses, without a retry. To set the interval yourself, pass a struct as the last argument of either runner, for example `Run_Fit_GrowthModels(1, 1, 20, [], struct('rBounds', [1e-3 50]))`. [Optimizer](forecasting_growthmodels%20code/fit_model.m)
 
-For each window, the runner generates `B` simulated calibration datasets and refits each one using the observed-data estimate and its final bounds. Each refit starts from that estimate, a perturbed copy and one start distributed across the bounds. The 2.5th and 97.5th percentiles of the refitted parameters give the parameter intervals. For prediction, each refitted trajectory supplies 20 additional draws of observation noise. With `fixI0 = 1`, the first value stays fixed. With `fixI0 = 0`, each bootstrap dataset and each noisy trajectory draws its first observation from the fitted observation distribution. When estimating the initial state, only the logistic and Richards families cap its default upper bound at the lower bound for their fitted saturation level.
+For each window, the runner generates `B` simulated calibration datasets and refits each one using the observed-data estimate and its final bounds. Each refit starts from that estimate, a perturbed copy and one start distributed across the bounds. The 2.5th and 97.5th percentiles of the refitted parameters give the parameter intervals. For prediction, each refitted trajectory supplies 20 additional draws of observation noise. With the default bounds and `fixI0 = 1`, the first value stays fixed. With `fixI0 = 0`, each bootstrap dataset and each noisy trajectory draws its first observation from the fitted observation distribution. If custom bounds free the initial state despite `fixI0 = 1`, the fit, simulation, refits and AICc all use the unconditioned convention. Check `effectiveConditionOnFirst` in the window file. When estimating the initial state, only the logistic and Richards families cap its default upper bound at the lower bound for their fitted saturation level.
 
 For least squares with Gaussian bootstrap noise (`method1 = 0`, `dist1 = 0`), the saved standard deviation `factor1` is the square root of `SSE / (nEff - nFree)`. Here `nEff` excludes the first observation when it fixes the initial condition, and `nFree` counts only fitted curve parameters. An estimated initial condition counts once. The residual variance counts separately in AICc. See the [Gaussian bootstrap validation](docs/validation/gaussian-bootstrap.md) for examples and instructions on which fits to rerun.
 
 ### Comparing fits with AICc
 
-The small-sample corrected Akaike information criterion (AICc) uses the Gaussian likelihood with an estimated residual variance for least squares, and the full count likelihood for Poisson and negative-binomial fits. With `fixI0 = 1`, the calculation conditions on the first observation, leaving $n_{\mathrm{eff}}=n-1$ for a window of length $n$. With `fixI0 = 0`, $n_{\mathrm{eff}}=n$ and the estimated initial state counts toward the parameter count $k$.
+The small-sample corrected Akaike information criterion (AICc) uses the Gaussian likelihood with an estimated residual variance for least squares, and the full count likelihood for Poisson and negative-binomial fits. With default bounds and `fixI0 = 1`, the calculation conditions on the first observation, leaving $n_{\mathrm{eff}}=n-1$ for a window of length $n$. With `fixI0 = 0`, $n_{\mathrm{eff}}=n$ and the estimated initial state counts toward the parameter count $k$.
 
 The fitting objective, including bootstrap refits, omits the first observation when it fixes the initial state. Estimated initial states use all observations. The runners count free coordinates in the fitted parameter bounds and add one residual variance for least squares. A value specified in advance with equal lower and upper bounds adds no parameter. A parameter chosen by fitting these same data still contributes to model complexity. Compare AICc on the same observations, initial-state treatment and likelihood measure. For Gaussian density versus count probability models, compare held-out forecast scores. Lower AICc indicates greater relative support under the chosen likelihood. The small-sample correction requires $n_{\mathrm{eff}}>k+1$. For example, the default GLM fit has $k=4$ (three growth parameters and one residual variance), so it needs at least seven observations with a fixed initial state. A shorter window stops the run with the error `GrowthPredict:getAICc:tooFewData`, as in QuantDiffForecast; before version 1.2.0 it was fitted and exported with an AICc of `Inf`. Historical AICc exports can use an earlier calculation. [AICc calculation](forecasting_growthmodels%20code/getAICc.m) · [Count-likelihood adjustment](forecasting_growthmodels%20code/growthAICcCountAdjustment.m)
 
@@ -234,10 +236,15 @@ In the single-origin score table, `WIS_at_lead` scores the target at lead *h*. `
 
 Run the median regression with `testPointForecastMedians` in the MATLAB code directory. Run the WIS regression with `testIssuedWIS` in the MATLAB code directory or `python -m pytest tests/test_issued_wis.py` in the Python directory.
 
-The runners write results to `output/`. In rolling summaries, `time` is the one-based window-start row. In trajectory files it is the input time label. The second MATLAB output of either runner contains the bootstrap model trajectories for the **last** window processed. The per-window MAT files retain the other windows.
+Each invocation writes to its own `output/runs/<run_id>/` directory. Keep the directory together with its `run.mat` (MATLAB) or `run.json` (Python). Top-level files in `output/` remain available to older scripts and can be overwritten. For reproducible comparisons, read the saved run directory.
 
-| Output in `output/` | What to read |
+The plotters select the latest completed run matching the requested window range and plotting options, then check the calibration data and all window identities. To distinguish seeds or optimizer overrides, pass the saved directory explicitly. For example, supply the path as the last argument of `plotForecast_GrowthModels(1,1,20,4,@options_forecast,runDirectory)` in MATLAB or as `output_dir=run_directory` in Python. Archived results preserve the observations and scores available at forecast time. Regenerate older flat outputs to obtain verified run identities.
+
+In rolling summaries, `time` is the one-based window-start row. In trajectory files it is the input time label. The second MATLAB output of either runner contains the bootstrap model trajectories for the **last** window processed. The per-window MAT files retain the other windows.
+
+| Output in the saved run directory | What to read |
 | --- | --- |
+| `bootstrap-status-rollingwindow-*.csv` | Requested, accepted, retried and unresolved bootstrap fits by window. |
 | `parameters-rollingwindow-*.csv` | The columns labeled `estimate` contain the **fit to the observed data**. `LB` and `UB` are bootstrap percentile limits. The exported label `K0` denotes $K$. |
 | `diagnostics-rollingwindow-*.csv` | Each window's optimizer agreement statistic (`startAgreement`) and each parameter's bootstrap median, lower- and upper-bound hit fractions, flag for an estimate outside its interval, and flag for a best fit on a bound. |
 | `AICcs-rollingwindow-*.csv` | AICc, its likelihood and penalty components, and the parameter count. See [Interpreting AICc exports](#interpreting-aicc-exports). |
@@ -251,7 +258,9 @@ The runners write results to `output/`. In rolling summaries, `time` is the one-
 
 When reading a parameter interval, first check whether the best fit reached a bound and how often refits reached that same bound. A displayed interval endpoint can reflect an optimizer limit. The runners warn when more than 5% of refits hit either individual bound, when the observed-data estimate lies outside its bootstrap interval, or when `startAgreement` is below 0.5. This last statistic compares the converged local solutions returned by `MultiStart` with the best objective. Fixed parameters have `NaN` bound-hit fractions. [Bound-hit calculation](forecasting_growthmodels%20code/boundHitFractions.m)
 
-The console reports requested, accepted and unresolved bootstrap fits. Acceptance requires a positive exit flag and finite objective. A refit that returns a finite fallback estimate with a nonpositive exit flag still contributes to the summaries. Inspect unresolved counts and warnings before reporting intervals.
+**A window needs a successful observed fit and all `B` successful refits.** The runner requires positive termination and finite results. It retries a failed bootstrap fit once on the identical simulated data, using additional starts and a smaller default finite-difference step. Explicit solver settings still apply. If any refit remains unresolved, the runner stops before issuing that window's intervals and scores. Incomplete runs are excluded from automatic plot selection. A finite solution returned for diagnostics with a nonpositive flag is ineligible for inference.
+
+Inspect `bootExitflag`, `bootFval`, `bootAttempts`, `bootErrors` and `bootAccepted` in the window MAT file or `failed-bootstrap-*.mat`. The two attempt columns refer to the initial call and its retry. A missing second flag means no retry was needed. A caught numerical exception has flag `-Inf` and an error identifier. See `fitDiagnostics_model1d.solverTrace` and `solverTraceColumns` for observed-fit termination details.
 
 ### Interpreting AICc exports
 
@@ -261,7 +270,7 @@ The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. T
 
 The growth-model plots also export `doublingtimes-*.csv` from the fitted calibration trajectories. Each row describes a successive doubling of cumulative incidence, with its mean elapsed time, percentile limits and the fraction of bootstrap trajectories reaching that doubling. Doubling times use the first crossing of each threshold, with linear interpolation between observations. A threshold reached at the final observation counts. The count that doubles is that of the series: the cases reported before the window are added to the fitted trajectory, so a window in which incidence is falling shows few doublings or none (a row of `NaN` with fraction 0). Earlier versions restarted the count at the first observation of each window, which gave short doubling times for any window not starting at the first row; rerun those. The first doublings of a series are short for the same reason when it begins after the outbreak did.
 
-To estimate the effective reproduction number $R_t$, first run the matching fit or forecast. The final argument to each plotting function is an options function, such as `@options_Rt`. It takes no inputs and returns `[type_GId1, mean_GI1, var_GI1]`. To use different settings, copy the options function and pass its handle. The default matches the default data file: the serial interval of mpox estimated from U.S. case pairs by symptom onset, a gamma distribution with mean 8.5 days and SD 5.0 days, written in weeks ([Madewell et al., 2023](https://doi.org/10.3201/eid2904.221622)). Earlier versions used mean 5 days and SD 8 days, the serial interval commonly assumed for cholera, which is now in `options_Rt_cholera.m`; with it the mpox estimates lie closer to 1. [Generation-interval options](forecasting_growthmodels%20code/options_Rt.m)
+To estimate the effective reproduction number $R_t$, first run the matching fit or forecast. Pass a generation-interval options function, such as `@options_Rt`, before the optional run directory. It takes no inputs and returns `[type_GId1, mean_GI1, var_GI1]`. To use different settings, copy the options function and pass its handle. The default matches the default data file: the serial interval of mpox estimated from U.S. case pairs by symptom onset, a gamma distribution with mean 8.5 days and SD 5.0 days, written in weeks ([Madewell et al., 2023](https://doi.org/10.3201/eid2904.221622)). Earlier versions used mean 5 days and SD 8 days, the serial interval commonly assumed for cholera, which is now in `options_Rt_cholera.m`; with it the mpox estimates lie closer to 1. [Generation-interval options](forecasting_growthmodels%20code/options_Rt.m)
 
 | `type_GId1` | Generation interval | Settings used |
 | ---: | --- | --- |
@@ -280,6 +289,8 @@ plotForecast_ReproductionNumber(1, 1, 20, 4, @options_forecast, @options_Rt);
 
 *Output of `plotFit_ReproductionNumber` for the fit-only example. **Top:** observations and fitted trajectories. **Bottom:** median $R_t$ (solid red) with its 95% interval (red dashed), the threshold $R_t = 1$ and the end of the calibration window (black dashed lines). The curve starts where the incidence history covers 95% of the generation-interval distribution.*
 
+Each generation-interval specification has its own `generation_intervals/` subdirectory under the saved run. Call `plotFit_ReproductionNumber` for the desired settings before `plotRt`. A missing or mismatched specification raises an error. The rolling `Rts-*.csv` labels the median and adds a fifth column for coverage of the generation-interval distribution. The returned array still has four columns.
+
 The renewal calculation interpolates incidence on a 0.01-unit grid and uses the incidence history within the window. The generation interval is measured as elapsed time from the start of the window, so the estimate does not depend on the time label of the first observation. For a fixed lag $g$, the estimate is $I(t)/I(t-g)$ wherever the lagged incidence is available and positive. Because incidence before the window is not used, estimates near the start of a window are too high. The third output of `get_Rt` gives the fraction of the generation-interval distribution that the available history covers, and the plots and the `Rt-*.csv` export leave out the estimates for which it is below 95% (the first two weeks of a window with the default settings). With a heavy-tailed generation interval and falling incidence, estimates just above that threshold can still be 10% to 20% too high; the coverage is exported so that a stricter cut can be applied. [Renewal calculation](forecasting_growthmodels%20code/get_Rt.m) · [Row selection](forecasting_growthmodels%20code/selectRtRows.m)
 
 Earlier versions of `get_Rt.m` evaluated the gamma and exponential distributions at the time labels themselves, which gave values far too large for any window not starting at time zero, and placed the fixed lag one grid step late. Rerun $R_t$ results from rolling windows, or from series whose time index does not start at zero, that were produced with those versions.
@@ -288,7 +299,7 @@ Pair the values returned by `get_Rt` with `ts(2:end)`. The `Rt-*.csv` export has
 
 ## Python version
 
-The `python` folder holds a Python port of the toolbox. Functions keep their MATLAB names and argument order, and results are written to `output/` under the same file names, so the sections above describe it as well. It needs Python with NumPy, SciPy and Matplotlib (tested with Python 3.13); MATLAB is not required. Install it from the repository root, then run the quick start:
+The `python` folder holds a Python port of the toolbox. Functions keep their MATLAB names and argument order, and results are archived under `output/runs/` with the same file names, so the sections above describe it as well. It needs Python with NumPy, SciPy and Matplotlib (tested with Python 3.12 and 3.13); MATLAB is not required. Install it from the repository root, then run the quick start:
 
 ```bash
 pip install -e python
@@ -314,32 +325,19 @@ make_readme_figures
 
 After the full run, `make_readme_figures(false)` redraws the figures from the saved MAT files. It needs the 20-observation fit starting at row 1, the single-window four-step forecast starting at row 1, and the six-window four-step forecast starting at rows 1–6. The repository ships without an `output/` folder, so run the full command once before using this option.
 
-Record the repository revision (`git rev-parse HEAD`), MATLAB and toolbox versions (`ver`), input data, options functions, window arguments and random seed. Output filenames omit the seed, `B` and some optimizer settings, so archive results before rerunning with those settings changed. The runners create `output/` on first use. Results bundled with earlier versions were removed and remain in the Git history.
+Record the repository revision (`git rev-parse HEAD`), MATLAB and toolbox versions (`ver`), input data, options functions, window arguments and random seed. Save the run directory and its settings alongside the exact input series. The runners create `output/` on first use. Results bundled with earlier versions were removed and remain in the Git history.
 
 If plotting cannot find a MAT file, check that the runner and plotter use the same working folder, options, window range and horizon. To report an issue, include the commands, relevant options, error or warning text and a small shareable example. For a code contribution, describe the expected behavior and include a regression test. [GitHub Issues](https://github.com/gchowell/GrowthPredict-Toolbox/issues)
 
 Scripts from earlier analyses that the runners and tests do not use are in the code folder's `legacy` folder. [Legacy scripts](forecasting_growthmodels%20code/legacy/README.md)
 
-The regression tests are in the `tests` folder of the code folder. Run them from the code folder; they need the toolboxes listed under Installation and take a few seconds. `runtests` runs the eleven test-suite files (73 tests). Ten additional checks are plain functions that raise an error on failure. Six are in `tests` and four are in the code folder. Run those by name, as in the second block. The changes in each version, and which earlier results to rerun, are listed in the changelog. The validation notes compare the toolbox with independent Python re-implementations of the fit, the renewal calculation and the doubling times. [Changelog](CHANGELOG.md) · [Validation notes](docs/validation/README.md)
+Run the full native validation in a fresh MATLAB session from the code folder. The public runners close figures. The integration check uses a temporary copy of the example data.
 
 ```matlab
-results = runtests('tests');
-table(results)
+report = validateGrowthPredict124();
 ```
 
-```matlab
-addpath('tests')
-testKBounds
-testGaussianBootstrapVariance
-testConditionalFitAndPartialScores
-testGrowthForecastRevisions
-testPointForecastAndMCSE
-testOptionsAndStepScores
-testAICcLabels
-testBenchmarkPointScores
-testIssuedWIS
-testPointForecastMedians
-```
+The command runs eleven function-based suites (73 tests), fourteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. See the [v1.2.4 validation notes](docs/validation/v1.2.4.md), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
 
 ## Citation and license
 

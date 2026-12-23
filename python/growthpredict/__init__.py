@@ -104,6 +104,6 @@ from .utils import (
     smooth,
 )
 
-__version__ = "1.2.3"
+__version__ = "1.2.4"
 
 __all__ = [name for name in dir() if not name.startswith("_")]

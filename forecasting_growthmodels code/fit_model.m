@@ -35,7 +35,10 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %
 %   Optional 9th output FITDIAGNOSTICS: bounds, convergence flags, the share of
 %   converged starts that agree with the best one (startAgreement) and which
-%   estimated coordinates ended on a bound (atLB, atUB).
+%   estimated coordinates ended on a bound (atLB, atUB). solverTrace has
+%   the aggregate MultiStart flag and one row per reported local solution
+%   (MultiStart may group starts). NaN means no local flag was reported.
+%   The refinement flag is in rescalePass.exitflag.
 %
 %   REVISED November 2026, following fit_model in QuantDiffForecast:
 %
@@ -76,7 +79,8 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %   Binding interval for r (EXP, LM, RICH: p fixed at 1). For the fit to the
 %   observed data the slope-derived interval can exclude the right growth rate (1 of 60 simulated GLM series in
 %   the tests: r in [4e-5, 0.017] for a true r of 0.18). When the fit ends on that
-%   bound it is repeated once with r in [1e-3, 10]; see the block after the final
+%   bound it is repeated once with r in [1e-3, 10]/DT. Flat and declining
+%   starts use this wide interval initially. See the block after the final
 %   evaluation and fitDiagnostics.rBoundsWidened.
 %
 %   Logistic model with fixI0 = 0: the unused exponent a had bounds [1 10] and
@@ -136,7 +140,14 @@ if any(~isfinite(data1(:)))
         'fit_model received non-finite data (NaN/Inf).');
 end
 
+growthValidateTimeGrid(data1);
+if ~isnumeric(DT) || ~isreal(DT) || ~isscalar(DT) || ~isfinite(DT) || DT<=0
+    error('GrowthPredict:fit_model:DT','DT must be finite and positive.');
+end
 timevect=data1(:,1)*DT;
+% Use the same elapsed time for the early slope, optimization and forecast.
+% Preserve the actual time labels for callers.
+tvecFit=(data1(:,1)-data1(1,1))*DT;
 
 r=params0(1);
 p=params0(2);
@@ -183,18 +194,17 @@ end
 
 w  = min(7, size(data1,1));                    % early window
 
-if w < 2                                       % degenerate: too few points
-    r0  = params0(1);
-    rlb = 1e-3;  rub = 10;
-else
-    y  = max(data1(1:w,2), 0.5);               % guard zeros
-    b  = polyfit(data1(1:w,1)*DT, log(y), 1);
-
-    if b(1) <= 0
-        r0  = params0(1);      % no growth signal: keep supplied guess
-        rlb = 1e-3;  rub = 10; % wide default
-    else
-        r0  = b(1);
+r0 = params0(1);
+rlb = 1e-3/DT; rub = 10/DT;
+if w >= 2
+    logY = log(max(data1(1:w,2),0.5));
+    t = tvecFit(1:w)-mean(tvecFit(1:w));
+    slope = (t'*(logY-mean(logY)))/(t'*t);
+    % A tiny positive slope on an effectively flat start cannot set rate
+    % bounds. Test the dimensionless change across the early window.
+    tol = sqrt(eps)*max(1,max(abs(logY)));
+    if slope*tvecFit(w)>tol
+        r0 = slope;
         rlb = r0/20; rub = r0*20;
     end
 end
@@ -408,8 +418,9 @@ toQ   = @(Z) localToQ(Z,tf,free,LBt,spanT,km);          % rows of z -> rows of u
 fromQ = @(U) localFromQ(U,tf,free,LBt,spanT,z0,km);     % rows of u -> rows of z
 
 % Objective in original units; no global variables, so it can run on workers.
-tvecFit=timevect; yFit=ydata; flagFit=flag1; methodFit=method1;
+yFit=ydata; flagFit=flag1; methodFit=method1;
 conditionOnFirst = fixI0 == 1 && LB(5) == I0 && UB(5) == I0;
+growthValidateCounts(yFit,methodFit,conditionOnFirst);
 f  = @(Z) growthObjective(Z,tvecFit,yFit,flagFit,methodFit,conditionOnFirst);
 fq = @(U) f(fromQ(U));
 
@@ -441,13 +452,27 @@ flagg=-Inf;
 fval=Inf;
 P=z0;
 bestP=[]; bestFval=Inf;
+if isfinite(f0), bestP=z0; bestFval=f0; end
+inferiorAttempts=0;
 startAgreement=NaN;
+solverTrace=zeros(0,3);
+solverAlgorithm='fixed';
+skipSolve = false;
+if isstruct(fitopts) && isfield(fitopts,'optimOptions') && isstruct(fitopts.optimOptions)
+    oo=fitopts.optimOptions;
+    skipSolve=(isfield(oo,'MaxIterations') && oo.MaxIterations<=0) || ...
+        (isfield(oo,'MaxFunctionEvaluations') && oo.MaxFunctionEvaluations<=0);
+end
 
 if nFree==0
 
     % Nothing to estimate: evaluate the fixed vector once.
     fval=f(z0); flagg=1; bestP=z0; bestFval=fval; startAgreement=1;
 
+elseif skipSolve
+    % No optimization was performed. Never report the seed as converged.
+    solverAlgorithm='none';
+    flagg=0;
 else
 
     options=optimoptions('fmincon', ...
@@ -469,6 +494,7 @@ else
         end
     end
 
+    solverAlgorithm=char(options.Algorithm);
     ms = MultiStart('Display','off');
     if useParallel && ~isequal(parallelUnavailable,true)
         try
@@ -494,6 +520,7 @@ else
 
         if attempt>1
             starts=makeStarts();
+            if ~isempty(bestP), starts(end,:)=bestP; end
             initialguess=[initialguess;starts]; %#ok<AGROW>
         end
 
@@ -501,26 +528,47 @@ else
 
         [Pq,fvalq,flagg,~,allmins] = run(ms,problem,sp);
 
-        if isempty(Pq)
-            fval=Inf;
-        else
+        fval=Inf;
+        if ~isempty(Pq) && ~isempty(fvalq)
             P=fromQ(Pq);
             fval=localUnbound(fvalq)*fscale;
+            if isfinite(fval) && fval<bestFval
+                bestFval=fval;
+                bestP=P;
+            end
         end
 
-        if ~isempty(allmins)
+        if isempty(allmins)
+            solverTrace(end+1,:)=[attempt flagg NaN]; %#ok<AGROW>
+        else
+            localFlags=[allmins.Exitflag];
+            solverTrace=[solverTrace; repmat([attempt flagg],numel(localFlags),1) localFlags(:)]; %#ok<AGROW>
             fvs=arrayfun(@localUnbound,[allmins.Fval])*fscale;
             [fv,idx]=min(fvs);
             if isfinite(fv) && fv<bestFval
                 bestFval=fv;
                 bestP=fromQ(allmins(idx).X);
             end
-            okRun=([allmins.Exitflag]>0) & isfinite(fvs);
-            if any(okRun)
-                startAgreement=sum(okRun & fvs<=bestFval+1e-4*max(1,abs(bestFval)))/sum(okRun);
+            okRun=(localFlags>0) & isfinite(fvs);
+            if flagg>0 && any(okRun)
+                % Select only a successfully solved finite endpoint. A
+                % better nonconverged point is retained for diagnostics only.
+                fvs(~okRun)=Inf;
+                [fval,idx]=min(fvs);
+                P=fromQ(allmins(idx).X);
+                startAgreement=sum(okRun & fvs<=fval+1e-4*max(1,abs(fval)))/sum(okRun);
+            elseif flagg>0
+                flagg=0;
             end
         end
 
+        % A local solver can report success on an inferior plateau. Retry
+        % from the best finite point before accepting a worse solution.
+        if flagg>0 && fval>bestFval+1e-4*max(1,abs(bestFval))
+            flagg=0;
+            startAgreement=NaN;
+            inferiorAttempts=inferiorAttempts+1;
+        end
     end
 
 end
@@ -532,7 +580,7 @@ end
 if flagg<=0
     if ~isempty(bestP)
         warning('GrowthPredict:fit_model:MultiStart', ...
-            'MultiStart did not converge cleanly after %d attempts; using the best local minimum found (fval = %g).', ...
+            'MultiStart did not converge cleanly after %d attempts; returning the best finite point for diagnostics (fval = %g).', ...
             attempt,bestFval);
         P=bestP; fval=bestFval;
     else
@@ -550,7 +598,7 @@ end
 % than a factor of 100, run one more local solve from P with the scale reset.
 rescale=struct('run',false,'scaleBefore',fscale,'scaleAfter',fscale,'exitflag',NaN,'improved',false);
 fscaleNew=max(abs(fval),1);
-if nFree>0 && isfinite(fval) && (fscaleNew<1e-2*fscale || fscaleNew>1e2*fscale)
+if nFree>0 && flagg>0 && isfinite(fval) && (fscaleNew<1e-2*fscale || fscaleNew>1e2*fscale)
     rescale.run=true; rescale.scaleAfter=fscaleNew;
     try
         fqsNew=@(U) localBound(fq(U)/fscaleNew);
@@ -558,7 +606,7 @@ if nFree>0 && isfinite(fval) && (fscaleNew<1e-2*fscale || fscaleNew>1e2*fscale)
         qc=min(max(qc(:)',0),1);
         fc2=localUnbound(fc2)*fscaleNew;
         rescale.exitflag=flc;
-        if isfinite(fc2) && fc2<fval
+        if flc>0 && isfinite(fc2) && fc2<fval
             P=fromQ(qc); fval=fc2; rescale.improved=true;
         end
     catch
@@ -570,7 +618,7 @@ end
 % Final evaluation: fval, fitcurve and residual from ONE call at the returned P.
 % This call throws if the curve cannot be evaluated.
 optimizerFval=fval;
-[fval,fitcurve]=growthObjective(P,timevect,ydata,flag1,method1,conditionOnFirst);
+[fval,fitcurve]=growthObjective(P,tvecFit,ydata,flag1,method1,conditionOnFirst);
 
 residual=fitcurve-ydata;
 
@@ -590,10 +638,10 @@ end
 % counts that slope can be far too small and the interval then excludes the
 % growth rate the rest of the window supports (the fit ends on the r bound with
 % p and K on their bounds as well). When the fit lands on that bound, refit once
-% from the current solution with r allowed in [1e-3, 10] (the default interval
+% from the current solution with r allowed in [1e-3, 10]/DT (the default interval
 % used when there is no growth signal) and keep the result if it is better. The
 % widened bounds are returned in fitDiagnostics, so bootstrap refits use them too.
-if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)>1e-3 || UB(1)<10)
+if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)>1e-3/DT || UB(1)<10/DT)
 
     wideopts=fitopts;
     if ~isstruct(wideopts)
@@ -601,13 +649,13 @@ if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)
     end
     wideopts.LB=LB;
     wideopts.UB=UB;
-    wideopts.LB(1)=min(LB(1),1e-3);
-    wideopts.UB(1)=max(UB(1),10);
+    wideopts.LB(1)=min(LB(1),1e-3/DT);
+    wideopts.UB(1)=max(UB(1),10/DT);
 
     [P2,residual2,fitcurve2,forecastcurve2,timevect22,initialguess2,fval2,flagg2,fitDiagnostics2]= ...
         fit_model(data1,P,fixI0,numstartpoints,DT,flagX,forecastingperiod,wideopts);
 
-    if fval2<fval
+    if flagg2>0 && (flagg<=0 || fval2<fval)
         warning('GrowthPredict:fit_model:RBoundsWidened', ...
             ['The fit ended on the data-derived bound of r (%g in [%g, %g]); refitted with r in [%g, %g]: ' ...
             'r = %g, objective %g -> %g.'],P(1),LB(1),UB(1),wideopts.LB(1),wideopts.UB(1),P2(1),fval,fval2);
@@ -630,6 +678,8 @@ if nargout>8
         'logscaleMask',tf,'seed',z0,'objectiveAtSeed',f0,'objectiveScale',fscale, ...
         'optimizerObjective',optimizerFval,'finalObjective',fval, ...
         'exitflag',flagg,'attempts',attempt,'startAgreement',startAgreement, ...
+        'inferiorAttempts',inferiorAttempts,'solverAlgorithm',solverAlgorithm,'solverTrace',solverTrace, ...
+        'solverTraceColumns','attempt,multiStartExitFlag,reportedLocalExitFlag', ...
         'numberOfStarts',size(starts,1),'rescalePass',rescale, ...
         'atLB',atLB,'atUB',atUB,'boundTolerance',tolB,'boundsSupplied',boundsSupplied, ...
         'rBoundsWidened',false);
@@ -642,9 +692,9 @@ if forecastingperiod<1
 
 else
 
-    timevect2=(data1(1,1):data1(end,1)+forecastingperiod)*DT;
-
-    forecastcurve=growthIncidenceCurve(P,timevect2,flag1);
+    steps=(1:forecastingperiod)*DT;
+    timevect2=[timevect' timevect(end)+steps];
+    forecastcurve=growthIncidenceCurve(P,[tvecFit' tvecFit(end)+steps],flag1);
 
 end
 

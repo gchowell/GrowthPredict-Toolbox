@@ -133,7 +133,9 @@ if isempty(data)
 end
 
 
-if length(cadfilename1)>=10 & strcmp('CUMULATIVE',upper(cadfilename1(1:10)))==1
+growthValidateTimeGrid(data);
+[~,inputBase]=fileparts(cadfilename1);
+if strncmpi(inputBase,'cumulative',10)
 
     data(:,2)=[data(1,2);diff(data(:,2))]; % Incidence curve
 
@@ -224,6 +226,14 @@ WISFSS=[];
 quantilescs=[];
 quantilesfs=[];
 
+if ~isscalar(M) || ~isfinite(M) || M<1 || fix(M)~=M
+    error('GrowthPredict:BootstrapSize','B must be a positive integer.');
+end
+windowArgs=[tstart1 tend1 windowsize1 forecastingperiod];
+if any(~isfinite(windowArgs)) || any(fix(windowArgs)~=windowArgs) || ...
+        tstart1<1 || tend1<1 || windowsize1<3 || forecastingperiod<0
+    error('GrowthPredict:windows','Use positive integer starts, at least three rows and a nonnegative integer horizon.');
+end
 if (tend1+windowsize1-1) > length(data(:,1))
 
     tend1= length(data(:,1))-windowsize1+1;
@@ -237,7 +247,10 @@ end
 
 AICcs=[];
 
-% Bootstrap counts across all rolling windows (reporting only).
+useDefaultInitial=growthValidateWindows(data,tstart1,tend1,windowsize1,forecastingperiod,method1,fixI0,fitopts);
+runPrefix=growthBeginRun('fit',data,cadfilename1,caddisease,datatype,flag1,fixI0, ...
+    method1,dist1,tstart1,tend1,windowsize1,forecastingperiod,M,numstartpoints,fitopts,1,getperformance);
+bootstrapStatus=zeros(tend1-tstart1+1,7);
 requestedBootstrap = M * numel(tstart1:1:tend1);
 acceptedBootstrap = 0;
 
@@ -259,44 +272,11 @@ for i=tstart1:1:tend1  %rolling window analysis
     data_all=data(i:end,2);
     timevect_all=DT*data(i:end,1);
 
-    % first data point cannot be zero
-    if fixI0==1 && datac(1)==0
-        % RMSECSS=[RMSECSS;NaN];
-        % MSECSS=[MSECSS;NaN];
-        % MAECSS=[MAECSS;NaN];
-        % PICSS=[PICSS;NaN];
-        % MISCSS=[MISCSS;NaN];
-        % WISCSS=[WISCSS;NaN];
-        % 
-        % AICcs=[AICcs;[i NaN NaN NaN NaN]];
-        % 
-        % param_rs=[param_rs;NaN NaN NaN];
-        % param_as=[param_as;NaN NaN NaN];
-        % param_ps=[param_ps;NaN NaN NaN];
-        % param_Ks=[param_Ks;NaN NaN NaN];
-        % param_I0s=[param_I0s;NaN NaN NaN];
-        % param_alphas=[param_alphas;NaN NaN NaN];
-        % param_ds=[param_ds;NaN NaN NaN];
-        % 
-        % if method1==3 | method1==4  %save parameter alpha. VAR=mean+alpha*mean; VAR=mean+alpha*mean^2;
-        % 
-        %     MCSES=[MCSES;NaN NaN NaN NaN NaN NaN NaN];
-        % 
-        % elseif method1==5
-        % 
-        %     MCSES=[MCSES;NaN NaN NaN NaN NaN NaN NaN];
-        % 
-        % else
-        % 
-        %     MCSES=[MCSES;NaN NaN NaN NaN NaN NaN NaN];
-        % 
-        % end
-
-        warning('GrowthPredict:FirstPointZero',['Window %d: the first data point is zero; it is replaced by 0.01 for the fit. ' ...
-            'Consider fixI0 = 0 or a later tstart1.'],i)
+    % Only substitute the documented seed for a default fixed state.
+    if useDefaultInitial && datac(1)==0
+        warning('GrowthPredict:FirstPointZero',['Window %d: the first data point is zero. ' ...
+            'Using 0.01 as the fixed starting state. Consider fixI0 = 0 or a later tstart1.'],i)
         datac(1)=0.01;
-
-        %continue
     end
 
     I0=datac(1);
@@ -321,7 +301,15 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     % Count likelihoods: complete fval to the full log-likelihood of the informative
     % observations under the fitted observation law (zero for least squares).
+    if ~isfinite(exitflag_model1d) || exitflag_model1d<=0 || ...
+            ~all(isfinite([fval;P_model1d(:);fitcurve_model1d(:);forecastcurve_model1(:)]))
+        failureFile=fullfile(runPrefix,sprintf('failed-observed-%d.mat',i));
+        save(failureFile,'i','fval','exitflag_model1d','fitDiagnostics_model1d','-mat');
+        error('GrowthPredict:ObservedFitFailed', ...
+            'Window %d: observed fit did not converge. No inference issued. See %s',i,failureFile);
+    end
     conditioned = fitDiagnostics_model1d.conditionOnFirst;
+    effectiveConditionOnFirst=conditioned;
     nFree = fitDiagnostics_model1d.nFree;
     numparams = nFree + (method1 == 0);
     % getAICc stops with GrowthPredict:getAICc:tooFewData when the window has fewer
@@ -396,84 +384,23 @@ for i=tstart1:1:tend1  %rolling window analysis
     % <======= Derive parameter uncertainty of the best fitting models and save results ================================>
     % <===========================================================================================>
 
-    fit_model1=[];
-    forecast_model1=[];
-    forecast_model12=[];
-
-    Phatss_model1=zeros(M,7);
-
-    dist1_boot=dist1; % noise model of this window's bootstrap
-    if poissonFallback
-        dist1_boot=1;
+    dist1_boot=dist1;
+    if poissonFallback, dist1_boot=1; end
+    [fit_model1,forecast_model1,forecast_model12,Phatss_model1,bootLB,bootUB, ...
+        f_model1_sims,timevect2,bootExitflag,bootFval,bootAttempts,bootAccepted,bootErrors] = ...
+        growthBootstrapWindow(data(t_window,1),P_model1d,fitcurve_model1d,fitDiagnostics_model1d, ...
+        M,method1,dist1_boot,factor1,d,DT,flag1,forecastingperiod,numstartpoints_boot,fitopts);
+    accepted=sum(bootAccepted);
+    retried=sum(~isnan(bootExitflag(:,2)));
+    if accepted~=M
+        failureFile=fullfile(runPrefix,sprintf('failed-bootstrap-%d.mat',i));
+        save(failureFile,'i','M','f_model1_sims','bootExitflag','bootFval','bootAttempts', ...
+            'bootAccepted','bootErrors','effectiveConditionOnFirst','-mat');
+        error('GrowthPredict:BootstrapIncomplete', ...
+            'Window %d: %d of %d refits unresolved after retry. No intervals issued. See %s',i,M-accepted,M,failureFile);
     end
-
-    % Every bootstrap refit uses the parameter bounds of the fit to the observed data and
-    % starts from that fit (see fit_model.m, 'Bounds of bootstrap refits').
-    fitopts_boot=fitopts;
-    fitopts_boot.LB=fitDiagnostics_model1d.LB;
-    fitopts_boot.UB=fitDiagnostics_model1d.UB;
-
-    bootLB=NaN(M,7); % optimizer box of every bootstrap refit
-    bootUB=NaN(M,7);
-
-    for j=1:M
-
-        f_model1_sim=AddErrorStructure(cumsum(fitcurve_model1d),1,dist1_boot,factor1,d,fixI0);
-
-        % Fit model1 to bootstrap data
-        
-        data1=[data(t_window,1) f_model1_sim];
-
-        %params0=initialParams(data1(:,2),flag1);
-        params0=P_model1d;
-       
-
-        [P_model1,residual_model1,fitcurve_model1,forecastcurve_model1,timevect2,~,bootstrapFval,bootstrapExitflag,fitDiagnostics_boot]=fit_model(data1,params0,fixI0,numstartpoints_boot,DT,flag1,forecastingperiod,fitopts_boot);
-
-        % For bound-hit diagnostics only. The common refit box stays unchanged.
-        bootLB(j,:)=fitDiagnostics_boot.effectiveLB;
-        bootUB(j,:)=fitDiagnostics_boot.UB;
-        acceptedBootstrap = acceptedBootstrap + (bootstrapExitflag > 0 && isfinite(bootstrapFval));
-
-        fit_model1=[fit_model1 fitcurve_model1];
-
-        %
-        %         figure(200)
-        %         subplot(6,6,j)
-        %         plot(timevect1,data1(:,2),'ko')
-        %         hold on
-        %         plot(timevect1, forecastcurve_model1,'b-')
-        %         forecastcurve_model1
-        %         xlabel('Time')
-        %         ylabel('Cases')
-        %
-
-
-        forecast_model1=[forecast_model1 forecastcurve_model1];
-
-        if method1==0
-
-            forecast_model12=[forecast_model12 AddErrorStructure(cumsum(forecastcurve_model1),20,dist1_boot,factor1,0,fixI0)];
-
-        else
-
-            forecast_model12=[forecast_model12 AddErrorStructure(cumsum(forecastcurve_model1),20,dist1_boot,P_model1(end-1),P_model1(end),fixI0)];
-
-        end
-
-        %         figure(201)
-        %         subplot(6,6,j)
-        %         plot(forecast_model12)
-        %         P_model1
-        %pause
-
-
-        Phatss_model1(j,:)=P_model1;
-
-    end %end bootstrapping loop
-
-    % Restore the original observed calibration dataset
-    data1 = [data(t_window,1) datac];
+    acceptedBootstrap=acceptedBootstrap+accepted;
+    bootstrapStatus(i-tstart1+1,:)=[i exitflag_model1d conditioned M accepted retried M-accepted];
 
     datalatest=data(i:end,1:2);
 
@@ -789,19 +716,19 @@ for i=tstart1:1:tend1  %rolling window analysis
     % <================================ Save results ===========================================>
     % <=========================================================================================>
 
-    save(strcat('./output/Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'-mat')
+    save(strcat(runPrefix,'Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'-mat')
 
 end % rolling window analysis
 
 %save model parameters from tstart1 to tend1
-save(strcat('./output/parameters-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'), 'param_rs', 'param_as', 'param_ps', 'param_Ks', 'param_I0s', 'param_alphas', 'param_ds', 'param_bootmedians', 'estimOutsideCIs', 'fracLBs', 'fracUBs', 'startAgreements', 'bestFitOnBounds','-mat')
+save(strcat(runPrefix,'parameters-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'), 'param_rs', 'param_as', 'param_ps', 'param_Ks', 'param_I0s', 'param_alphas', 'param_ds', 'param_bootmedians', 'estimOutsideCIs', 'fracLBs', 'fracUBs', 'startAgreements', 'bestFitOnBounds','-mat')
 
 %save calibration performance metrics from tstart1 to tend1 (AICc, MSE,
 %MAE, coverage 95% PI, MIS, WIS)
-save(strcat('./output/performanceCalibration-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'AICcs','RMSECSS', 'MSECSS', 'MAECSS', 'PICSS','MISCSS','WISCSS','-mat')
+save(strcat(runPrefix,'performanceCalibration-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'AICcs','RMSECSS', 'MSECSS', 'MAECSS', 'PICSS','MISCSS','WISCSS','-mat')
 
 %save quantiles of the model fits from tstart1 to tend1
-save(strcat('./output/QuantilesCalibration-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'quantilescs','-mat')
+save(strcat(runPrefix,'QuantilesCalibration-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'quantilescs','-mat')
 
 
 % <=====================================================================================================>
@@ -811,7 +738,7 @@ save(strcat('./output/QuantilesCalibration-growthModel-',cadfilename1,'-flag1-',
 %[i AICc part1 part2 numparams];
 
 T = growthAICcTable(AICcs);
-writetable(T,strcat('./output/AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+writetable(T,strcat(runPrefix,'AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 
 % <========================================================================================>
@@ -824,7 +751,7 @@ performanceC=[(tstart1:1:tend1)' zeros(length(MAECSS(:,1)),1)+windowsize1 MAECSS
 
 T = array2table(performanceC);
 T.Properties.VariableNames(1:6) = {'time','calibration_period','MAE','MSE','Coverage 95%PI','WIS'};
-writetable(T,strcat('./output/performance-calibration-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+writetable(T,strcat(runPrefix,'performance-calibration-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 
 % <=============================================================================================>
@@ -862,7 +789,7 @@ else
 
 end
 
-writetable(T,strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+writetable(T,strcat(runPrefix,'parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 % Monte Carlo standard errors of the interval limits and of SCI, with the standard
 % error of the bootstrap mean (see growthMCSEColumns.m for the columns).
@@ -870,9 +797,9 @@ writetable(T,strcat('./output/parameters-rollingwindow-flag1-',num2str(flag1),'-
 T2 = array2table(mcseValues);
 T2.Properties.VariableNames = mcseNames;
 
-writetable(T2,strcat('./output/MCSES-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+writetable(T2,strcat(runPrefix,'MCSES-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
-writetable(T3,strcat('./output/SCIS-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+writetable(T3,strcat(runPrefix,'SCIS-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 % <=============================================================================================>
 % <============ Save csv file with the diagnostics of the rolling window analysis ==============>
@@ -894,7 +821,10 @@ diagnames1=[{'time','startAgreement'}, ...
 T4 = array2table([(tstart1:1:tend1)' startAgreements param_bootmedians fracLBs fracUBs estimOutsideCIs bestFitOnBounds]);
 T4.Properties.VariableNames = diagnames1;
 
-writetable(T4,strcat('./output/diagnostics-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+writetable(T4,strcat(runPrefix,'diagnostics-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
+statusTable=array2table(bootstrapStatus,'VariableNames', ...
+    {'time','observed_exitflag','condition_on_first','requested','accepted','retried','unresolved'});
+writetable(statusTable,strcat(runPrefix,'bootstrap-status-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 
 
@@ -907,6 +837,8 @@ separator = '<==================================================================
 
 % Display options_fit.m header
 disp(separator);
+growthFinishRun(runPrefix);
+
 disp('**************************** options_fit.m ***********************************');
 disp(separator);
 
@@ -951,7 +883,7 @@ fprintf('tend1:       %-20s\t(Integer) End time point for rolling window analysi
 
 disp(separator);
 
-% Print counts only; do not change fitting or retained results.
+% A completed run has resolved all requested datasets.
 fprintf('\nRequested bootstrap datasets: %d\n', requestedBootstrap);
 fprintf('Accepted bootstrap datasets: %d\n', acceptedBootstrap);
 fprintf('Unresolved bootstrap datasets: %d\n\n', requestedBootstrap - acceptedBootstrap);

@@ -10,7 +10,7 @@ Functions keep their MATLAB names and argument order, and the output files keep 
 
 ## Installation
 
-Python 3.9 or later with NumPy (1.22 or later), SciPy and Matplotlib. No MATLAB toolbox is needed. The port was written and tested with Python 3.13, NumPy 2.5, SciPy 1.18 and Matplotlib 3.11; it has not been run on older versions.
+Python 3.9 or later with NumPy (1.22 or later), SciPy and Matplotlib. No MATLAB toolbox is needed. The v1.2.4 checks used Python 3.12, NumPy 2.3, SciPy 1.17 and Matplotlib 3.10. Earlier checks used Python 3.13.
 
 From the repository root:
 
@@ -38,7 +38,7 @@ gp.plotForecast_GrowthModels(1, 1, 20, 4)
 
 *Quick-start output of the Python port, laid out like the MATLAB figure. **Top:** bootstrap distributions of r, p, a and K, with the fit to the observed data (red dashed vertical line) and its 95% interval (red dashed horizontal segment). **Bottom:** observations (blue circles), bootstrap trajectories with observation noise (cyan), predictive median and 95% prediction limits (red), fitted calibration trajectories (grey) and the end of the calibration window (black dashed line).*
 
-The runner writes its results to `./output`, in the folder Python is run from. The plotting function reads them, draws the figures and writes the per-window tables. To see or keep the figures:
+The runner saves a separate directory under `./output/runs/` and copies results to `./output` for compatibility. The plotting function reads them, draws the figures and writes the per-window tables. To see or keep the figures:
 
 ```python
 import matplotlib.pyplot as plt
@@ -105,6 +105,7 @@ Things that change with the language:
 | Module | MATLAB files |
 | --- | --- |
 | `models.py` | `modifiedLogisticGrowth`, `growthIncidenceCurve`, `growthODEOptions` |
+| `counts.py`, `runio.py` | Count support and stable negative-binomial probabilities, run metadata and selection |
 | `objective.py` | `growthObjective`, `growthObjectiveValue`, `plotModifiedLogisticGrowthMethods1` |
 | `fitting.py` | `fit_model`, `initialParams` |
 | `noise.py` | `AddErrorStructure`, `estimatePearsonDispersion`, `getMeanVarianceRatio` |
@@ -125,7 +126,7 @@ The scripts in `forecasting_growthmodels code/legacy` are not ported.
 
 For flags 1–4 the default `kBoundMode="latent"` keeps the asymptotic mean $K$ above the initial state $I_0$. Noisy totals may exceed $K$. The constraint applies to every candidate and refit. `fitDiagnostics.LB` and `UB` give the common box and `effectiveLB` reports the lower limit at the fitted initial state. See [how the saturation level is bounded](../README.md#how-the-saturation-level-is-bounded).
 
-To compare with v1.2.1, choose distinct output directories. The mode is omitted from filenames.
+For a convenient comparison with v1.2.1, choose distinct output roots. Each invocation also has its own archive.
 
 ```python
 import growthpredict as gp
@@ -159,7 +160,18 @@ def options_Rt_daily():
 
 ## Outputs
 
-The files in `./output` have the names and columns given in the main README. The MAT files are written with `scipy.io.savemat` and hold the variables named there (`P_model1d`, `Phatss_model1`, `fitDiagnostics_model1d`, `forecast_model12`, `timevect2`, `dist1_boot`, `poissonFallback` and the others used by the plotting functions), not the whole workspace. Read one in Python with `gp.io.load_mat(path)`.
+For reproducibility, use the directory reported by the runner. It contains a `run.json` manifest with the settings, random generator state, input hashes and completion flag. Plotters check every requested window against the selected run and the calibration data. By default the latest complete run matching the public plotting options is selected. To reproduce a particular seed or optimizer setting, set `output_dir` to the exact archived directory.
+
+```python
+# Set run_directory to the path printed by the forecast runner.
+gp.plotForecast_GrowthModels(1, 1, 20, 4, output_dir=run_directory)
+```
+
+Run `plotFit_ReproductionNumber` for each generation interval before requesting its cached results with `plotRt`. The `generation_intervals/` subdirectories retain separate settings and tables. Top-level copies can be overwritten.
+
+Use unit-spaced time labels. Keep a missing forecast target as a row with `NaN` and resolve missing calibration observations before fitting. Count likelihoods require nonnegative integers after differencing, except for the conditioned starting state. A failed refit gets one retry on the same simulated dataset. Any unresolved fit stops inference for its window. See the [diagnostics](../README.md#outputs-and-diagnostics) for the saved attempt statuses.
+
+The files in the archived run directory have the names and columns given in the main README. The MAT files are written with `scipy.io.savemat` and hold the variables named there (`P_model1d`, `Phatss_model1`, `fitDiagnostics_model1d`, `forecast_model12`, `timevect2`, `dist1_boot`, `poissonFallback` and the others used by the plotting functions), not the whole workspace. Read one in Python with `gp.io.load_mat(path)`.
 
 `Run_Forecasting_GrowthModels` also writes the forecast scores of the model and of the flat baseline at every horizon (`performance-forecasting-byHorizon-*.csv`) and their summary over the windows (`performance-forecasting-summary-*.csv`), described in the main README under "Scores at each horizon and the baseline". With `return_scores=True` it returns the two tables after its two usual outputs, like the third and fourth outputs of the MATLAB function. For daily observations set `options_forecast().replace(baselineWindow=7)`. The optional `fitopts_pass={'baselineWindow': 7}` overrides the dataset setting. The by-horizon score CSV records the effective window in `baseline_window`.
 
@@ -203,6 +215,8 @@ A runner or plotting function called with a first window beyond the last possibl
 
 ## Tests and validation
 
+See [v1.2.4 validation](../docs/validation/v1.2.4.md) for the release checks and native MATLAB command.
+
 From the `python` folder:
 
 ```bash
@@ -221,6 +235,7 @@ python -m pytest -m "not slow"      # exclude slow tests
 | `test_gaussian_bootstrap.py` | Gaussian bootstrap scale and AICc in both runners with fixed and estimated initial conditions, a constrained growth rate and a short calibration window |
 | `test_point_forecast_and_mcse.py` | The MATLAB check `testPointForecastAndMCSE` with the same numbers: the point forecast scored by MAE and MSE, the Monte Carlo standard errors of the interval limits, the guarded log span, the AICc sample-size rule; and the choice of local solver |
 | `test_options_and_step_scores.py` | The summary part of the MATLAB check `testOptionsAndStepScores` with the same numbers: the score at one step from the directly computed value, and its fallbacks |
+| `test_solver_reliability_124.py`, `test_runner_safety124.py`, `test_run_isolation.py`, `test_count_numerics124.py` | Time shifts, nonconvergence, bootstrap retries and conditioning, run identity, time grids, count validation, zero means and high-count likelihoods |
 | `test_version.py` | One version number in `CITATION.cff`, `pyproject.toml`, the package and the changelog |
 | `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |

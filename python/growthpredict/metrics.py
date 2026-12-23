@@ -15,7 +15,7 @@ import warnings
 import numpy as np
 
 from .errors import GrowthPredictError, warn
-from .utils import Struct, quantile
+from .utils import Struct, quantile, validate_time_grid
 
 ALPHAQUANTILES = np.array(
     [0.010, 0.025, 0.050, 0.100, 0.150, 0.200, 0.250, 0.300, 0.350, 0.400, 0.450, 0.500,
@@ -70,8 +70,13 @@ def wis_from_quantiles(quantiles, observed, levels=ALPHAQUANTILES):
     return 2 * np.mean((levels - (error < 0)) * error, axis=1)
 
 
-def _forecast_truth(datalatest, n_calibration, horizon):
+def _forecast_truth(datalatest, n_calibration, horizon, calibration=None):
     """One outcome per issued lead, with NaN until the outcome is available."""
+    validate_time_grid(datalatest)
+    cal = np.asarray(calibration)
+    if len(datalatest) < n_calibration or (cal.ndim == 2 and cal.shape[1] >= 2 and
+            not np.allclose(cal[:, 0], datalatest[:n_calibration, 0], rtol=0, atol=1e-9)):
+        raise GrowthPredictError("GrowthPredict:TimeGrid", "Calibration and scoring time labels must agree.")
     truth = np.full(horizon, np.nan)
     observed = datalatest[n_calibration:n_calibration + horizon, 1]
     truth[:observed.size] = observed
@@ -103,7 +108,7 @@ def computeWIS(data1, datalatest, curvesforecasts2, forecastingperiod):
     WISC = float(np.mean(wis_from_quantiles(quantilesc1, datalatest[:tf2, 1])))
     WISFS = np.zeros((0, 2))
     if forecastingperiod > 0:
-        observed = _forecast_truth(datalatest, tf2, forecastingperiod)
+        observed = _forecast_truth(datalatest, tf2, forecastingperiod, data1)
         at_lead = wis_from_quantiles(quantilesf1, observed)
         leads = np.arange(1, forecastingperiod + 1)
         WISFS = np.column_stack((leads, np.cumsum(at_lead) / leads))
@@ -245,7 +250,7 @@ def computeforecastperformance(data1, datalatest, curvesforecasts1, curvesforeca
         rows = slice(tf2, tf2 + forecastingperiod)
 
         yfmean = np.median(c1[rows, :], axis=1)
-        dataf = _forecast_truth(datalatest, tf2, forecastingperiod)
+        dataf = _forecast_truth(datalatest, tf2, forecastingperiod, data1)
 
         lims = _clip0(_row_quantiles(c2[rows, :], [0.025, 0.975]))
         Lt, Ut = lims[:, 0], lims[:, 1]
@@ -534,7 +539,7 @@ def forecastScoresByHorizon(data1, datalatest, curvesforecasts1, curvesforecasts
         warnings.simplefilter("ignore")
         perf = computeforecastperformance(data1, datalatest, c1, c2, h)
         _, WISFS, _, issued = computeWIS(data1, datalatest, c2, h)
-        truth = _forecast_truth(datalatest, tf2, h)
+        truth = _forecast_truth(datalatest, tf2, h, data1)
         wis_step = wis_from_quantiles(issued, truth)
     MSEFS, MAEFS, PIFS = perf[6], perf[7], perf[8]
 

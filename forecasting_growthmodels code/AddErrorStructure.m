@@ -15,12 +15,9 @@ function curves=AddErrorStructure(yi,M,dist1,factor1,d,fixI0)
 %   With fixI0 = 1 (default), the first point stays at yi(1). With fixI0 = 0,
 %   the first point is sampled from the same observation law as the later rows.
 %
-%   Revised November 2026 (following QuantDiffForecast): a zero model mean is
-%   replaced by 0.001 for the negative binomial cases (it gave p = 0/0 and NaN
-%   draws), a negative binomial with no over-dispersion (VAR <= mean) is drawn
-%   as Poisson (it gave an infinite size parameter), the output is
-%   preallocated, and non-finite draws stop with an error instead of entering
-%   the bootstrap data.
+%   Count draws are exactly zero at zero mean. With no over-dispersion,
+%   the negative binomial reduces to a Poisson draw. A nonfinite draw
+%   stops the run before it can enter a bootstrap dataset.
 
 if nargin < 6
     fixI0 = 1;
@@ -57,34 +54,34 @@ for realization=1:M
         case 1  % Poisson
 
             for t=firstDraw:n
-                yirData(t,1)=poissrnd(means(t),1,1);
+                if means(t) ~= 0, yirData(t,1)=poissrnd(means(t),1,1); end
             end
 
         case 2  % negative binomial, VAR = factor1*mean
 
             for t=firstDraw:n
-                mean1=max(means(t),0.001);
+                mean1=means(t);
                 yirData(t,1)=localNegBin(mean1,mean1*factor1);
             end
 
         case 3  % negative binomial, VAR = mean + alpha*mean
 
             for t=firstDraw:n
-                mean1=max(means(t),0.001);
+                mean1=means(t);
                 yirData(t,1)=localNegBin(mean1,mean1+mean1*factor1);
             end
 
         case 4  % negative binomial, VAR = mean + alpha*mean^2
 
             for t=firstDraw:n
-                mean1=max(means(t),0.001);
+                mean1=means(t);
                 yirData(t,1)=localNegBin(mean1,mean1+factor1*mean1^2);
             end
 
         case 5  % negative binomial, VAR = mean + alpha*mean^d
 
             for t=firstDraw:n
-                mean1=max(means(t),0.001);
+                mean1=means(t);
                 yirData(t,1)=localNegBin(mean1,mean1+factor1*mean1^d);
             end
 
@@ -110,7 +107,11 @@ end
 function x=localNegBin(mean1,var1)
 % One negative binomial draw with the given mean and variance. Without
 % over-dispersion (VAR <= mean, up to rounding) the limit is Poisson.
-if ~(var1 > mean1*(1+1e-10))
+if mean1 == 0
+    x=0;
+elseif ~isfinite(mean1) || ~isfinite(var1)
+    x=NaN;
+elseif ~(var1 > mean1*(1+1e-10))
     x=poissrnd(mean1,1,1);
 else
     p1=mean1/var1;

@@ -249,7 +249,57 @@ def load_timeseries(cadfilename1, input_dir="./input"):
     data = np.loadtxt(path, ndmin=2)
     if data.size == 0:
         raise GrowthPredictError("GrowthPredict:data", "The dataset is empty")
-    if len(name) >= 10 and name[:10].upper() == "CUMULATIVE":
+    validate_time_grid(data)
+    if os.path.basename(name).upper().startswith("CUMULATIVE"):
         data = data.copy()
         data[:, 1] = np.concatenate(([data[0, 1]], np.diff(data[:, 1])))  # incidence curve
     return data, name
+
+
+def validate_time_grid(data):
+    """Validate the raw time index, before DT scaling or cumulative differencing."""
+    a = np.asarray(data)
+    if a.ndim != 2 or a.shape[1] < 2 or not a.shape[0] or not np.isrealobj(a):
+        raise GrowthPredictError("GrowthPredict:data", "Expected a real matrix of time and incidence.")
+    t = a[:, 0].astype(float)
+    invalid = np.flatnonzero(~np.isfinite(t))
+    if invalid.size:
+        raise GrowthPredictError("GrowthPredict:TimeGrid", f"Time must be finite at row {invalid[0]+1}.")
+    gaps = np.flatnonzero(np.abs(np.diff(t) - 1.0) > 1e-9)
+    if gaps.size:
+        k = int(gaps[0])
+        raise GrowthPredictError(
+            "GrowthPredict:TimeGrid",
+            f"Expected a strictly increasing unit time index. Rows {k+1} and {k+2} "
+            f"have times {t[k]:g} and {t[k+1]:g}. Keep pending targets as rows with NaN outcomes.",
+        )
+
+
+def validate_window_data(data, first, last, width, horizon, method, fixed, fitopts):
+    """Check every requested calibration row before fitting any window.
+
+    Return whether the default first-value initialization applies. Explicit
+    bounds determine the initial state and may override the requested fixI0.
+    """
+    from .counts import validate_count_observations
+
+    validate_time_grid(data)
+    end = last + width - 1
+    stop = min(len(data), end + horizon)
+    y = data[:stop, 1].copy()
+    missing = np.flatnonzero(~np.isfinite(y[first-1:end]))
+    if missing.size:
+        raise GrowthPredictError("GrowthPredict:MissingCalibration",
+                                 f"Missing or infinite calibration observation at row {first+missing[0]}.")
+    if np.isinf(y[end:]).any():
+        raise GrowthPredictError("GrowthPredict:InvalidTarget", "Use NaN for pending outcomes, never infinity.")
+    custom = all(fitopts.get(k) is not None and np.size(fitopts[k]) for k in ("LB", "UB"))
+    y[:first-1] = 0  # retain original row numbers in errors for a late first window
+    y[np.isnan(y)] = 0  # validation only; pending targets remain NaN in data
+    if fixed and y[first-1] >= 0:
+        # The first row can represent an externally fixed, noninteger state.
+        if not custom or (np.size(fitopts["LB"]) == np.size(fitopts["UB"]) == 7
+                          and np.ravel(fitopts["LB"])[4] == np.ravel(fitopts["UB"])[4] == y[first-1]):
+            y[first-1] = 0
+    validate_count_observations(y, method)
+    return bool(fixed and not custom)

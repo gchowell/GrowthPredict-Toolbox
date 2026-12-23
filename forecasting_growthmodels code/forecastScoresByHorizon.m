@@ -108,7 +108,7 @@ else
 end
 
 rows = tf2+(1:h);
-truth = growthForecastTruth(datalatest,tf2,h);
+truth = growthForecastTruth(datalatest,tf2,h,data1);
 scores = [localBlock(0,MAEFS_base(:,2),MSEFS_base(:,2),PIFS_base(:,2),WISFS_base(:,2),WISFS_base(:,2),wisStepBase,truth,baseline.point,issuedBase); ...
           localBlock(1,MAEFS(:,2),MSEFS(:,2),PIFS(:,2),WISFS(:,2),WISFS_base(:,2),wisStep,truth,median(curvesforecasts1(rows,:),2),issued)];
 
