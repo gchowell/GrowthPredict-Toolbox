@@ -207,6 +207,8 @@ estimOutsideCIs=[];
 fracLBs=[];
 fracUBs=[];
 startAgreements=[];
+startDiagnostics=zeros(0,8);
+startDiagnosticNames='nAttempted,nConverged,nNearOptimal,convergenceRate,nearOptimalRate,agreementTolerance,attempts,inferiorAttempts';
 bestFitOnBounds=[];
 
 RMSECSS=[];
@@ -516,6 +518,10 @@ for i=tstart1:1:tend1  %rolling window analysis
             'the confidence interval is limited by the bounds set in fit_model.'],i,strjoin(paramlabels1(boundLimited),', '))
     end
 
+    if fitDiagnostics_model1d.nConverged==1 && fitDiagnostics_model1d.nAttempted>1
+        warning('GrowthPredict:SingleConvergedStart', ...
+            'Window %d: just 1 of %d starts converged. Agreement is undefined.',i,fitDiagnostics_model1d.nAttempted)
+    end
     if fitDiagnostics_model1d.startAgreement<0.5
         warning('GrowthPredict:StartAgreement',['Window %d: only %.0f%% of the converged optimizer starts reached the best objective value; ' ...
             'the likelihood surface may be multimodal. Consider increasing numstartpoints.'],i,100*fitDiagnostics_model1d.startAgreement)
@@ -526,6 +532,10 @@ for i=tstart1:1:tend1  %rolling window analysis
     fracLBs=[fracLBs; fracLB];
     fracUBs=[fracUBs; fracUB];
     startAgreements=[startAgreements; fitDiagnostics_model1d.startAgreement];
+    startDiagnostics(end+1,:)=[fitDiagnostics_model1d.nAttempted fitDiagnostics_model1d.nConverged ...
+        fitDiagnostics_model1d.nNearOptimal fitDiagnostics_model1d.convergenceRate ...
+        fitDiagnostics_model1d.nearOptimalRate fitDiagnostics_model1d.agreementTolerance ...
+        fitDiagnostics_model1d.attempts fitDiagnostics_model1d.inferiorAttempts];
     bestFitOnBounds=[bestFitOnBounds; double(bestFitOnBound)];
 
 
@@ -721,7 +731,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 end % rolling window analysis
 
 %save model parameters from tstart1 to tend1
-save(strcat(runPrefix,'parameters-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'), 'param_rs', 'param_as', 'param_ps', 'param_Ks', 'param_I0s', 'param_alphas', 'param_ds', 'param_bootmedians', 'estimOutsideCIs', 'fracLBs', 'fracUBs', 'startAgreements', 'bestFitOnBounds','-mat')
+save(strcat(runPrefix,'parameters-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'), 'param_rs', 'param_as', 'param_ps', 'param_Ks', 'param_I0s', 'param_alphas', 'param_ds', 'param_bootmedians', 'estimOutsideCIs', 'fracLBs', 'fracUBs', 'startAgreements', 'startDiagnostics', 'startDiagnosticNames', 'bestFitOnBounds','-mat')
 
 %save calibration performance metrics from tstart1 to tend1 (AICc, MSE,
 %MAE, coverage 95% PI, MIS, WIS)
@@ -804,7 +814,8 @@ writetable(T3,strcat(runPrefix,'SCIS-rollingwindow-flag1-',num2str(flag1),'-fixI
 % <=============================================================================================>
 % <============ Save csv file with the diagnostics of the rolling window analysis ==============>
 % <=============================================================================================>
-% startAgreement: share of converged optimizer starts that reached the best objective value.
+% startAgreement is conditional on convergence. The appended rates divide
+% by the attempted starts of the last search batch. Preserve columns 1:37.
 % boot median: median of the bootstrap refits (the point estimate reported until November 2026).
 % frac at LB / UB: share of bootstrap estimates on the lower / upper bound (NaN = parameter fixed).
 % outside CI: 1 when the point estimate lies outside its bootstrap 95% CI.
@@ -816,9 +827,10 @@ diagnames1=[{'time','startAgreement'}, ...
     cellfun(@(s) [s ' frac at LB'],diaglabels1,'UniformOutput',false), ...
     cellfun(@(s) [s ' frac at UB'],diaglabels1,'UniformOutput',false), ...
     cellfun(@(s) [s ' outside CI'],diaglabels1,'UniformOutput',false), ...
-    cellfun(@(s) [s ' best fit on bound'],diaglabels1,'UniformOutput',false)];
+    cellfun(@(s) [s ' best fit on bound'],diaglabels1,'UniformOutput',false), ...
+    strsplit(startDiagnosticNames,',')];
 
-T4 = array2table([(tstart1:1:tend1)' startAgreements param_bootmedians fracLBs fracUBs estimOutsideCIs bestFitOnBounds]);
+T4 = array2table([(tstart1:1:tend1)' startAgreements param_bootmedians fracLBs fracUBs estimOutsideCIs bestFitOnBounds startDiagnostics]);
 T4.Properties.VariableNames = diagnames1;
 
 writetable(T4,strcat(runPrefix,'diagnostics-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))

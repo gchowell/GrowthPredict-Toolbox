@@ -15,7 +15,7 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %     fitopts.logscale      true (default): the optimizer and the random start
 %                           points work in log10 of r, K and alpha (the
 %                           coordinates that span orders of magnitude).
-%     fitopts.useParallel   false (default); true runs the MultiStart local
+%     fitopts.useParallel   false (default); true runs the fmincon local
 %                           solves on a parallel pool (Parallel Computing
 %                           Toolbox), falling back to serial with one warning.
 %     fitopts.optimOptions  struct of fmincon option overrides, for example
@@ -33,12 +33,26 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %                           runners accept it through their last input, e.g.
 %                           Run_Fit_GrowthModels(1,1,20,[],struct('rBounds',[1e-3 50])).
 %
-%   Optional 9th output FITDIAGNOSTICS: bounds, convergence flags, the share of
-%   converged starts that agree with the best one (startAgreement) and which
-%   estimated coordinates ended on a bound (atLB, atUB). solverTrace has
-%   the aggregate MultiStart flag and one row per reported local solution
-%   (MultiStart may group starts). NaN means no local flag was reported.
-%   The refinement flag is in rescalePass.exitflag.
+%   Optional 9th output FITDIAGNOSTICS includes bounds (atLB, atUB) and
+%   one solverTrace row per fmincon start across attempts, in input order.
+%   The three columns are attempt, aggregate flag and local exit flag.
+%   startTrace records attempt, start index, exit flag, unscaled objective
+%   and all seven physical parameters for each endpoint, including failed
+%   solves. rescalePass records the separate final-attempt refinement.
+%
+%   Counts describe the last attempt of the retained search. nAttempted is
+%   the number of actual local solves. nConverged counts positive exits
+%   with finite objectives. nNearOptimal counts the converged endpoints
+%   within agreementTolerance of the final objective after refinement.
+%   For likelihoods use an absolute gap of 0.01 in unscaled NLL, allowing
+%   for roundoff. For least squares use 1e-4*max(1,abs(final SSE)).
+%   convergenceRate and nearOptimalRate divide by nAttempted (NaN if zero).
+%   Rejected fits have nNearOptimal=0 and nearOptimalRate=NaN.
+%   startAgreement divides nNearOptimal by nConverged. It is NaN for
+%   rejected fits or fewer than two converged starts, except that fully
+%   fixed fits retain the legacy value 1. numberOfStarts counts generated
+%   starts. startObjectives (unscaled) and startExitflags are in start
+%   order for this attempt. Neither retries nor polishing inflate counts.
 %
 %   REVISED November 2026, following fit_model in QuantDiffForecast:
 %
@@ -454,9 +468,14 @@ P=z0;
 bestP=[]; bestFval=Inf;
 if isfinite(f0), bestP=z0; bestFval=f0; end
 inferiorAttempts=0;
-startAgreement=NaN;
+startObjectives=zeros(0,1);
+startExitflags=zeros(0,1);
+startTrace=zeros(0,4+nz);
 solverTrace=zeros(0,3);
 solverAlgorithm='fixed';
+noRefinement=struct('run',false,'scaleBefore',fscale,'scaleAfter',fscale, ...
+    'exitflag',NaN,'improved',false,'objective',NaN,'endpoint',NaN(1,nz));
+rescale=noRefinement;
 skipSolve = false;
 if isstruct(fitopts) && isfield(fitopts,'optimOptions') && isstruct(fitopts.optimOptions)
     oo=fitopts.optimOptions;
@@ -467,7 +486,7 @@ end
 if nFree==0
 
     % Nothing to estimate: evaluate the fixed vector once.
-    fval=f(z0); flagg=1; bestP=z0; bestFval=fval; startAgreement=1;
+    fval=f(z0); flagg=1; bestP=z0; bestFval=fval;
 
 elseif skipSolve
     % No optimization was performed. Never report the seed as converged.
@@ -495,28 +514,25 @@ else
     end
 
     solverAlgorithm=char(options.Algorithm);
-    ms = MultiStart('Display','off');
+    runParallel=false;
     if useParallel && ~isequal(parallelUnavailable,true)
         try
             gcp;                                           % start or reuse the pool
-            ms = MultiStart('Display','off','UseParallel',true);
+            runParallel=true;
         catch ME
             parallelUnavailable = true;
             warning('GrowthPredict:fit_model:Parallel', ...
-                ['Parallel pool unavailable (%s); running MultiStart serially for the rest of ' ...
+                ['Parallel pool unavailable (%s); running local solves serially for the rest of ' ...
                 'this session (clear fit_model to retry).'], ME.message);
         end
     end
 
-    problem = createOptimProblem('fmincon','objective',fqs,'x0',toQ(z0), ...
-        'lb',zeros(1,nFree),'ub',ones(1,nFree),'options',options);
-
-    % Retry with fresh start points when MultiStart reports failure, or when
-    % its best point is a failed solve (runs that start where every solve
-    % fails sit on a flat plateau and report convergence).
+    % Retain a separate result for every start. MultiStart's solutions
+    % output groups nearby optima and omits unsuccessful local endpoints.
     while (flagg<=0 || ~isfinite(fval)) && attempt<maxAttempts
 
         attempt=attempt+1;
+        rescale=noRefinement;
 
         if attempt>1
             starts=makeStarts();
@@ -524,50 +540,69 @@ else
             initialguess=[initialguess;starts]; %#ok<AGROW>
         end
 
-        sp = CustomStartPointSet(toQ(starts));
-
-        [Pq,fvalq,flagg,~,allmins] = run(ms,problem,sp);
-
+        [endQ,startObjectives,startExitflags] = localRunStarts( ...
+            toQ(starts),fqs,fq,options,runParallel);
+        startEndpoints=fromQ(endQ);
+        startEndpoints(~all(isfinite(endQ),2),:)=NaN;
+        nLocal=numel(startExitflags);
+        startTrace=[startTrace; repmat(attempt,nLocal,1) (1:nLocal)' ...
+            startExitflags startObjectives startEndpoints]; %#ok<AGROW>
+        % Finite failed endpoints can seed retries. Only positive exits
+        % with valid objectives can supply an accepted estimate.
+        [fv,idx]=min(startObjectives);
+        if isfinite(fv) && fv<bestFval
+            bestFval=fv;
+            bestP=startEndpoints(idx,:);
+        end
+        okRun=startExitflags>0 & isfinite(startObjectives);
         fval=Inf;
-        if ~isempty(Pq) && ~isempty(fvalq)
-            P=fromQ(Pq);
-            fval=localUnbound(fvalq)*fscale;
-            if isfinite(fval) && fval<bestFval
-                bestFval=fval;
-                bestP=P;
-            end
-        end
-
-        if isempty(allmins)
-            solverTrace(end+1,:)=[attempt flagg NaN]; %#ok<AGROW>
+        if any(okRun)
+            candidates=startObjectives;
+            candidates(~okRun)=Inf;
+            [fval,idx]=min(candidates);
+            P=startEndpoints(idx,:);
+            flagg=1+double(~all(okRun));
+        elseif any(startExitflags>=0)
+            flagg=0;
         else
-            localFlags=[allmins.Exitflag];
-            solverTrace=[solverTrace; repmat([attempt flagg],numel(localFlags),1) localFlags(:)]; %#ok<AGROW>
-            fvs=arrayfun(@localUnbound,[allmins.Fval])*fscale;
-            [fv,idx]=min(fvs);
-            if isfinite(fv) && fv<bestFval
-                bestFval=fv;
-                bestP=fromQ(allmins(idx).X);
-            end
-            okRun=(localFlags>0) & isfinite(fvs);
-            if flagg>0 && any(okRun)
-                % Select only a successfully solved finite endpoint. A
-                % better nonconverged point is retained for diagnostics only.
-                fvs(~okRun)=Inf;
-                [fval,idx]=min(fvs);
-                P=fromQ(allmins(idx).X);
-                startAgreement=sum(okRun & fvs<=fval+1e-4*max(1,abs(fval)))/sum(okRun);
-            elseif flagg>0
-                flagg=0;
-            end
+            flagg=-8;
         end
+        solverTrace=[solverTrace; repmat([attempt flagg],numel(startExitflags),1) startExitflags]; %#ok<AGROW>
 
         % A local solver can report success on an inferior plateau. Retry
         % from the best finite point before accepting a worse solution.
-        if flagg>0 && fval>bestFval+1e-4*max(1,abs(bestFval))
+        if flagg>0 && fval-bestFval>localAgreementTolerance(bestFval,methodFit)
             flagg=0;
-            startAgreement=NaN;
             inferiorAttempts=inferiorAttempts+1;
+        end
+
+        % If the scale at the seed was off by more than a factor of 100,
+        % polish the winning endpoint with its own scale. A materially
+        % better failed refinement must be confirmed by a fresh attempt.
+        fscaleNew=max(abs(fval),1);
+        if flagg>0 && (fscaleNew<1e-2*fscale || fscaleNew>1e2*fscale)
+            rescale.run=true;
+            rescale.scaleAfter=fscaleNew;
+            fqsNew=@(U) localBound(fq(U)/fscaleNew);
+            try
+                [qc,fc2,flc]=localSolve(toQ(P),fqsNew,fq,options);
+                rescale.exitflag=flc;
+                rescale.objective=fc2;
+                if isfinite(fc2)
+                    rescale.endpoint=fromQ(qc);
+                    if flc>0 && fc2<fval
+                        P=rescale.endpoint; fval=fc2; rescale.improved=true;
+                    elseif flc<=0 && fval-fc2>localAgreementTolerance(fc2,methodFit)
+                        if fc2<bestFval
+                            bestP=rescale.endpoint; bestFval=fc2;
+                        end
+                        flagg=0;
+                        inferiorAttempts=inferiorAttempts+1;
+                    end
+                end
+            catch
+                % As before, keep the successful local fit if polishing throws.
+            end
         end
     end
 
@@ -580,7 +615,7 @@ end
 if flagg<=0
     if ~isempty(bestP)
         warning('GrowthPredict:fit_model:MultiStart', ...
-            'MultiStart did not converge cleanly after %d attempts; returning the best finite point for diagnostics (fval = %g).', ...
+            'Multistart search did not converge cleanly after %d attempts; returning the best finite point for diagnostics (fval = %g).', ...
             attempt,bestFval);
         P=bestP; fval=bestFval;
     else
@@ -589,30 +624,6 @@ if flagg<=0
             'Common causes: a first data point equal to zero with fixI0 = 1, or data the model cannot follow.'], ...
             attempt,flagg);
     end
-end
-
-% Rescale-and-confirm pass. The objective was divided by |f(z0)|. When the seed
-% is far from the optimum, the scaled objective at the optimum is tiny and
-% fmincon's relative tolerances were much looser than intended (and the other
-% way round when the seed could not be evaluated). If the scale is off by more
-% than a factor of 100, run one more local solve from P with the scale reset.
-rescale=struct('run',false,'scaleBefore',fscale,'scaleAfter',fscale,'exitflag',NaN,'improved',false);
-fscaleNew=max(abs(fval),1);
-if nFree>0 && flagg>0 && isfinite(fval) && (fscaleNew<1e-2*fscale || fscaleNew>1e2*fscale)
-    rescale.run=true; rescale.scaleAfter=fscaleNew;
-    try
-        fqsNew=@(U) localBound(fq(U)/fscaleNew);
-        [qc,fc2,flc]=fmincon(fqsNew,toQ(P),[],[],[],[],zeros(1,nFree),ones(1,nFree),[],options);
-        qc=min(max(qc(:)',0),1);
-        fc2=localUnbound(fc2)*fscaleNew;
-        rescale.exitflag=flc;
-        if flc>0 && isfinite(fc2) && fc2<fval
-            P=fromQ(qc); fval=fc2; rescale.improved=true;
-        end
-    catch
-        % keep the MultiStart point
-    end
-    fscale=fscaleNew;
 end
 
 % Final evaluation: fval, fitcurve and residual from ONE call at the returned P.
@@ -655,10 +666,13 @@ if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)
     [P2,residual2,fitcurve2,forecastcurve2,timevect22,initialguess2,fval2,flagg2,fitDiagnostics2]= ...
         fit_model(data1,P,fixI0,numstartpoints,DT,flagX,forecastingperiod,wideopts);
 
-    if flagg2>0 && (flagg<=0 || fval2<fval)
+    % Widening is part of the same search. An unconfirmed, materially
+    % better endpoint invalidates the original boundary fit too.
+    unconfirmed=flagg2<=0 && isfinite(fval2) && fval-fval2>localAgreementTolerance(fval2,methodFit);
+    if (flagg2>0 && (flagg<=0 || fval2<fval)) || unconfirmed
         warning('GrowthPredict:fit_model:RBoundsWidened', ...
             ['The fit ended on the data-derived bound of r (%g in [%g, %g]); refitted with r in [%g, %g]: ' ...
-            'r = %g, objective %g -> %g.'],P(1),LB(1),UB(1),wideopts.LB(1),wideopts.UB(1),P2(1),fval,fval2);
+            'r = %g, objective %g -> %g, exit flag %g.'],P(1),LB(1),UB(1),wideopts.LB(1),wideopts.UB(1),P2(1),fval,fval2,flagg2);
         P=P2; residual=residual2; fitcurve=fitcurve2; forecastcurve=forecastcurve2; timevect2=timevect22;
         initialguess=[initialguess;initialguess2]; fval=fval2; flagg=flagg2;
         fitDiagnostics=fitDiagnostics2;
@@ -673,11 +687,36 @@ if ~boundsSupplied && ~rBoundsUser && flag1~=5 && (atLB(1) || atUB(1)) && (LB(1)
 end
 
 if nargout>8
+    % Use the returned fit as reference even if polishing improved the
+    % endpoint. If the wider search won, its own diagnostics returned above.
+    agreementTolerance=localAgreementTolerance(fval,methodFit);
+    converged=startExitflags>0 & isfinite(startObjectives);
+    nAttempted=numel(startExitflags);
+    nConverged=nnz(converged);
+    nNearOptimal=0;
+    convergenceRate=NaN; nearOptimalRate=NaN; startAgreement=NaN;
+    if nAttempted>0
+        convergenceRate=nConverged/nAttempted;
+        if flagg>0
+            nNearOptimal=nnz(converged & abs(startObjectives-fval)<=agreementTolerance);
+            nearOptimalRate=nNearOptimal/nAttempted;
+        end
+    end
+    if nFree==0
+        startAgreement=1;
+    elseif flagg>0 && nConverged>=2
+        startAgreement=nNearOptimal/nConverged;
+    end
     fitDiagnostics=struct('LB',LB,'UB',UB,'effectiveLB',effectiveLB, ...
         'kBoundMode',kMode,'kGap',gap,'freeIndex',free,'nFree',nFree,'conditionOnFirst',conditionOnFirst, ...
-        'logscaleMask',tf,'seed',z0,'objectiveAtSeed',f0,'objectiveScale',fscale, ...
+        'logscaleMask',tf,'seed',z0,'objectiveAtSeed',f0,'objectiveScale',rescale.scaleAfter, ...
         'optimizerObjective',optimizerFval,'finalObjective',fval, ...
         'exitflag',flagg,'attempts',attempt,'startAgreement',startAgreement, ...
+        'nAttempted',nAttempted,'nConverged',nConverged,'nNearOptimal',nNearOptimal, ...
+        'convergenceRate',convergenceRate,'nearOptimalRate',nearOptimalRate, ...
+        'agreementTolerance',agreementTolerance,'startObjectives',startObjectives, ...
+        'startExitflags',startExitflags,'startTrace',startTrace, ...
+        'startTraceColumns','attempt,start,exitflag,objective,r,p,a,K,I0,alpha,d', ...
         'inferiorAttempts',inferiorAttempts,'solverAlgorithm',solverAlgorithm,'solverTrace',solverTrace, ...
         'solverTraceColumns','attempt,multiStartExitFlag,reportedLocalExitFlag', ...
         'numberOfStarts',size(starts,1),'rescalePass',rescale, ...
@@ -704,6 +743,43 @@ end % fit_model
 % <============================================================================>
 % <============================ Local functions ===============================>
 % <============================================================================>
+
+function tol=localAgreementTolerance(reference,method)
+% Omitted count log-factorials shift the objective but cancel in a gap.
+if method==0
+    tol=1e-4*max(1,abs(reference));
+else
+    tol=0.01+100*eps(max(1,abs(reference)));
+end
+end
+
+function [endQ,values,flags]=localRunStarts(startQ,fqs,fq,options,runParallel)
+% Index by input start in both execution modes, independent of finish order.
+[n,d]=size(startQ);
+endQ=NaN(n,d); values=Inf(n,1); flags=zeros(n,1);
+if runParallel
+    parfor k=1:n
+        [endQ(k,:),values(k),flags(k)]=localSolve(startQ(k,:),fqs,fq,options);
+    end
+else
+    for k=1:n
+        [endQ(k,:),values(k),flags(k)]=localSolve(startQ(k,:),fqs,fq,options);
+    end
+end
+end
+
+function [q,value,flag]=localSolve(q0,fqs,fq,options)
+% fqs is scaled and bounded. Evaluate the endpoint in the original units
+% so an invalid trial's finite penalty cannot count as convergence.
+[q,~,flag]=fmincon(fqs,q0,[],[],[],[],zeros(size(q0)),ones(size(q0)),[],options);
+value=Inf;
+if numel(q)~=numel(q0) || ~isreal(q) || any(~isfinite(q(:)))
+    q=NaN(size(q0));
+    return
+end
+q=min(max(q(:)',0),1);
+value=fq(q);
+end
 
 function val=localFlag(fitopts,name,default)
 val=default;
@@ -815,14 +891,3 @@ else
 end
 end
 
-function v=localUnbound(g)
-% Inverse of localBound; the failure value maps back to Inf.
-T=1e6; FAILGAP=1e3;
-if ~isfinite(g) || g>=T+FAILGAP
-    v=Inf;
-elseif g>T
-    v=T+expm1(g-T);
-else
-    v=g;
-end
-end

@@ -240,10 +240,17 @@ def write_rolling_tables(names, tstart1, tend1, method1, s):
     )
 
 
+# Append these fields after the 37 legacy columns in both languages.
+START_DIAGNOSTIC_COLUMNS = ("nAttempted", "nConverged", "nNearOptimal", "convergenceRate",
+                            "nearOptimalRate", "agreementTolerance", "attempts", "inferiorAttempts")
+
+
 def write_diagnostics_table(names, tstart1, tend1, s):
     """``diagnostics-rollingwindow`` CSV file.
 
-    startAgreement: share of converged optimizer starts that reached the best objective value.
+    startAgreement: fraction of converged starts near the final fit (NaN with only one).
+    convergenceRate and nearOptimalRate divide counts by starts in the last batch.
+    attempts and inferiorAttempts count batches and rejected inferior batches.
     boot median: median of the bootstrap refits.
     frac at LB / UB: share of bootstrap estimates on the lower / upper bound (NaN = parameter fixed).
     outside CI: 1 when the point estimate lies outside its bootstrap 95% CI.
@@ -258,6 +265,9 @@ def write_diagnostics_table(names, tstart1, tend1, s):
     table = np.hstack(
         [time, s["startAgreements"], s["param_bootmedians"], s["fracLBs"], s["fracUBs"], s["estimOutsideCIs"], s["bestFitOnBounds"]]
     )
+    if "startDiagnostics" in s:
+        header.extend(START_DIAGNOSTIC_COLUMNS)
+        table = np.hstack([table, s["startDiagnostics"]])
     writetable(names.rolling_csv("diagnostics-rollingwindow", tstart1, tend1), table, header)
 
 
