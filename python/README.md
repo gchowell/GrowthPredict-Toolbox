@@ -10,12 +10,12 @@ Functions keep their MATLAB names and argument order, and the output files keep 
 
 ## Installation
 
-Python 3.9 or later with NumPy (1.22 or later), SciPy and Matplotlib. No MATLAB toolbox is needed. The v1.2.4 checks used Python 3.12, NumPy 2.3, SciPy 1.17 and Matplotlib 3.10. Earlier checks used Python 3.13.
+Python 3.9 or later with NumPy (1.22 or later), SciPy and Matplotlib. No MATLAB toolbox is needed. The v1.2.5 checks used Python 3.12, NumPy 2.3, SciPy 1.17 and Matplotlib 3.10. Earlier checks used Python 3.13.
 
 From the repository root:
 
 ```bash
-pip install -e python
+python -m pip install -e python
 ```
 
 The editable install (`-e`) leaves the package in the repository, where it finds the example datasets in `forecasting_growthmodels code/input`. To use the package without installing it, run Python from the `python` folder.
@@ -113,7 +113,7 @@ Things that change with the language:
 | `metrics.py` | `computeQuantiles`, `computeWIS`, `computeforecastperformance`, `boundHitFractions` |
 | `rt.py` | `get_Rt`, `selectRtRows`, `options_Rt`, `options_Rt_mpox`, `options_Rt_cholera` |
 | `doubling.py` | `getDoublingTimeCurve` |
-| `options.py` | `options_fit*.m` (11) and `options_forecast*.m` (8) |
+| `options.py` | `options_fit*.m` (12) and `options_forecast*.m` (8) |
 | `runners.py` | `Run_Fit_GrowthModels`, `Run_Forecasting_GrowthModels` |
 | `plotting.py` | `plotFit_GrowthModels`, `plotForecast_GrowthModels`, `plotFit_ReproductionNumber`, `plotForecast_ReproductionNumber`, `plotRt`, `plotGrowthModel`, `plot_growth_illustration`, `forecastPanelGrid` |
 | `titles.py` | `parameterTitleText`, `setParameterTitle`, `fitParameterTitles`, `addEstimateLine`, `GetAdjustedFontSize` |
@@ -196,9 +196,9 @@ The models, objectives, parameter bounds, seed, start-point design, bootstrap, s
 
 | Part | MATLAB | Python | Effect |
 | --- | --- | --- | --- |
-| Random numbers | `rng(1,'twister')` | `gp.rng(1)`, NumPy's generators | A seeded run repeats itself, but not the MATLAB run with the same seed. Estimates agree; bootstrap limits agree within Monte Carlo error. |
+| Random numbers | `rng(1,'twister')` | `gp.rng(1)`, NumPy's generators | The same seed produces different streams in the two languages. Compare objective values and diagnostics before comparing forecasts. |
 | Local optimizer | `fmincon`, `sqp` | SciPy `SLSQP`, restarted from its end point until the objective stops decreasing. `fitopts={'optimOptions': {'Algorithm': 'L-BFGS-B'}}` selects the solver that the Python port of QuantDiffForecast uses | Same optimum on the reference fits (see below). `SLSQP` stays the default: on 16 fits with the default log scale both solvers came within 0.2% of the best objective, and on the linear scale `L-BFGS-B` was more than 1% above it in 5 of 16 fits against 3 for `SLSQP` ([script](../docs/validation/python/compare_local_solvers.py), [output](../docs/validation/results/local_solvers_output.txt)). `L-BFGS-B` took about 40% less time. |
-| Multi-start | `MultiStart`, Latin hypercube by `lhsdesign` (maximin) | The same start set built in NumPy; every start is run | `startAgreement` is the share of converged starts that reach the best objective. MATLAB computes it over the distinct local solutions that `MultiStart` returns, so the two values can differ. |
+| Multi-start | Individual `fmincon` calls with `lhsdesign` when available | Individual SciPy solves with starts generated in NumPy | Both implementations record every start and compare successful endpoints with the final objective. See [optimizer diagnostics](../README.md#optimizer-diagnostics). |
 | ODE solver | `ode15s`, RelTol 1e-6, AbsTol 1e-8 | LSODA (`scipy.integrate.odeint`), RelTol 1e-8, AbsTol 1e-10 | At 1e-6 LSODA left the sums of squares of the reference fits off in the fifth digit, so the tolerances are tighter. |
 | Parallel solves | `fitopts.useParallel` | Accepted, runs serially with one warning | None on results. |
 | Linear search scale | `fitopts.logscale = false` | Accepted, but `SLSQP` stops short of the optimum: on the fit to rows 1–20 the sum of squares was 0.4% to 12% above the optimum, depending on the seed. `L-BFGS-B` does not close this gap (22% above on the same fit) | Keep the default log scale in Python. In linear coordinates `r` and `K` lie within 1e-4 of the lower edge of the unit box. |
@@ -215,11 +215,12 @@ A runner or plotting function called with a first window beyond the last possibl
 
 ## Tests and validation
 
-See [v1.2.4 validation](../docs/validation/v1.2.4.md) for the release checks and native MATLAB command.
+See [v1.2.5 validation](../docs/validation/v1.2.5.md) for the release checks and native MATLAB command.
 
 From the `python` folder:
 
 ```bash
+python -m pip install -e '.[test]'  # install the package and test dependency
 python -m pytest                    # full suite
 python -m pytest -m "not slow"      # exclude slow tests
 ```
@@ -235,7 +236,7 @@ python -m pytest -m "not slow"      # exclude slow tests
 | `test_gaussian_bootstrap.py` | Gaussian bootstrap scale and AICc in both runners with fixed and estimated initial conditions, a constrained growth rate and a short calibration window |
 | `test_point_forecast_and_mcse.py` | The MATLAB check `testPointForecastAndMCSE` with the same numbers: the point forecast scored by MAE and MSE, the Monte Carlo standard errors of the interval limits, the guarded log span, the AICc sample-size rule; and the choice of local solver |
 | `test_options_and_step_scores.py` | The summary part of the MATLAB check `testOptionsAndStepScores` with the same numbers: the score at one step from the directly computed value, and its fallbacks |
-| `test_solver_reliability_124.py`, `test_runner_safety124.py`, `test_run_isolation.py`, `test_count_numerics124.py` | Time shifts, nonconvergence, bootstrap retries and conditioning, run identity, time grids, count validation, zero means and high-count likelihoods |
+| `test_solver_reliability_124.py`, `test_runner_safety124.py`, `test_run_isolation.py`, `test_count_numerics124.py` | Time shifts, nonconvergence, start diagnostics, likelihood offsets, retries, refinement, the NYC fit, conditioning, run identity, time grids, count validation, zero means and high-count likelihoods |
 | `test_version.py` | One version number in `CITATION.cff`, `pyproject.toml`, the package and the changelog |
 | `test_baselineForecast.py`, `test_forecastScoresByHorizon.py` | The two MATLAB test files of the same names: the flat baseline, the scores at every horizon against a reference table and a step-by-step calculation, the summary over windows written out by hand |
 | `test_noise_metrics.py` | Mean and variance of the six noise models; MATLAB's quantile definition; WIS, coverage, MAE and MSE against a direct calculation; bound-hit fractions |
@@ -246,7 +247,7 @@ python -m pytest -m "not slow"      # exclude slow tests
 
 The historical reference values below use the legacy saturation bound. With the new default, some bootstrap trajectories in rows 13–32 never reach the doubling threshold. The regression suite checks the fraction and interpolated crossing times against the trajectories, and retains the original reference in legacy mode.
 
-The port was not run side by side with MATLAB: none was available where it was written. The comparison rests on the reference values in the MATLAB test files, on the MATLAB run recorded in the [validation notes](../docs/validation/README.md), and on the reference port of `fit_model.m` kept there. One later run was compared: for the six-window forecast `Run_Forecasting_GrowthModels(1, 6, 20, 4)` with seed 1, the MATLAB and Python baseline scores are equal and the relative WIS of the model agrees to within 0.01 (see the [changelog](../CHANGELOG.md), v1.1.2). With MATLAB at hand, comparing `parameters-rollingwindow-*.csv` from the two quick starts is the direct check.
+The [NYC example](../docs/validation/v1.2.5.md#nyc-example) compares both implementations with the previous release. The historical comparison below uses the reference values in the MATLAB test files, on the MATLAB run recorded in the [validation notes](../docs/validation/README.md), and on the reference port of `fit_model.m` kept there. One later run was compared: for the six-window forecast `Run_Forecasting_GrowthModels(1, 6, 20, 4)` with seed 1, the MATLAB and Python baseline scores are equal and the relative WIS of the model agrees to within 0.01 (see the [changelog](../CHANGELOG.md), v1.1.2). With MATLAB at hand, comparing `parameters-rollingwindow-*.csv` from the two quick starts is the direct check.
 
 U.S. mpox series, GLM unless stated, least squares. "Reference" is the target in the MATLAB test file, or the MATLAB value in the validation notes where marked (M). The Python bootstrap used `B = 1000`.
 

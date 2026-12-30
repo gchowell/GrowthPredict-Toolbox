@@ -2,13 +2,11 @@
 
 Python port of ``initialParams.m`` and ``fit_model.m``.
 
-MATLAB minimizes with ``fmincon`` (algorithm ``sqp``) started from every point
-of a ``MultiStart`` set. This port runs SciPy's SQP implementation (``SLSQP``)
-from the same kind of start set. Everything around the optimizer is the same:
-the parameter box, the seed, the unit-box / log10 optimizer coordinates, the
-objective scaling, the bounded transform of failed solves, the
-rescale-and-confirm pass, the single final evaluation and the retry with a
-wider interval for ``r``.
+MATLAB calls ``fmincon`` (algorithm ``sqp``) for each start. Python uses
+SciPy's ``SLSQP`` by default. Both implementations use the same parameter
+bounds, objective scaling and acceptance rules. A failed Python solve may
+supply its best finite evaluation as a retry seed. MATLAB evaluates the
+last point returned by ``fmincon``. Only a successful solve can confirm a fit.
 """
 
 from __future__ import annotations
@@ -305,8 +303,18 @@ def _local_solve(fun, u0, nFree, optim, trace, attempt, start):
     return u_best, float(counter["best_g"]), exitflag
 
 
+def _objective_tolerance(method1, reference):
+    """Compare unscaled objectives. Count NLLs can omit a large additive constant."""
+    if not math.isfinite(reference):
+        return math.nan
+    if method1 == 0:
+        return 1e-4 * max(1.0, abs(reference))
+    # Absolute NLL units plus a floating-point allowance for subtraction.
+    return 0.01 + 100.0 * math.ulp(max(1.0, abs(reference)))
+
+
 def _multistart(fqs, starts_q, nFree, optim, trace, attempt):
-    """Run the local solver from every start point (stand-in for ``MultiStart``).
+    """Run the local solver once per start and retain every outcome.
 
     Returns ``(x, fval, exitflag, runs)``. ``runs`` holds one record per start;
     the overall exit flag follows MultiStart: 1 all runs converged, 2 some
@@ -325,7 +333,7 @@ def _multistart(fqs, starts_q, nFree, optim, trace, attempt):
     if not runs:
         return None, math.inf, -10, runs
 
-    converged = [r for r in runs if r.Exitflag > 0]
+    converged = [r for r in runs if r.Exitflag > 0 and math.isfinite(_localUnbound(r.Fval))]
     if converged:
         best = min(converged, key=lambda r: r.Fval)
         flag = 1 if len(converged) == len(runs) else 2
@@ -403,11 +411,19 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         ``(P, residual, fitcurve, forecastcurve, timevect2, initialguess, fval,
         flagg, fitDiagnostics)``, as in MATLAB. ``P = [r, p, a, K, I0, alpha, d]``.
         ``fitDiagnostics`` holds the bounds, convergence flags, the share of
-        converged starts that agree with the best one (``startAgreement``) and
+        converged starts that agree with the final fit (``startAgreement``) and
         which estimated coordinates ended on a bound (``atLB``, ``atUB``).
         ``freeIndex`` is zero-based. ``solverTrace`` rows include SciPy status,
         success and the mapped flag, with one-based starts (0 for the
         rescale pass). A missing status records an interrupted local call.
+        For the selected search's last attempt, convergenceRate and
+        nearOptimalRate divide nConverged and nNearOptimal by nAttempted.
+        startAgreement divides nNearOptimal by nConverged (NaN below two
+        converged starts, 1 by convention for a fully fixed model).
+        Agreement is recomputed against the final fit using absolute NLL
+        differences (0.01 plus roundoff) or the existing relative SSE rule.
+        startTrace records individual starts across attempts, including failed
+        candidates. A confirmation solve is not another independent start.
 
     Notes
     -----
@@ -416,8 +432,8 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     EXP, LM and RICH (p fixed at 1) it is within a factor 20 of the slope of
     log incidence over the first 7 points. Flat or declining starts use
     ``[1e-3, 10]/DT``. An active rate bound triggers one wider search
-    and the better converged fit is kept
-    (``fitDiagnostics.rBoundsWidened``). Gompertz: a factor 10 either side of
+    (``fitDiagnostics.rBoundsWidened``). A materially better unconfirmed
+    point in this search invalidates the boundary fit. Gompertz: a factor 10 either side of
     the guesses of :func:`initialParams`, per unit of time.
     """
     global _parallel_warned
@@ -764,67 +780,88 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
     bestP = z0.copy() if math.isfinite(f0) else None
     bestFval = f0 if bestP is not None else math.inf
     inferior_attempts = 0
-    startAgreement = math.nan
     solver_trace = []
+    start_trace = []
+    final_eval = None
+    fvs = np.empty(0)
+    exitflags = np.empty(0, dtype=int)
+    rescale = Struct(run=False, scaleBefore=fscale, scaleAfter=fscale, exitflag=math.nan, improved=False,
+                     objective=math.nan, endpoint=np.full(7, np.nan))
 
     if nFree == 0:
-
-        # Nothing to estimate: evaluate the fixed vector once.
-        fval = f(z0)
-        flagg = 1
-        bestP = z0.copy()
-        bestFval = fval
-        startAgreement = 1.0
-
+        # No optimization or independent starts for an entirely fixed curve.
+        fval, flagg = f0, 1
     elif int(optim["MaxIterations"]) <= 0 or int(optim["MaxFunctionEvaluations"]) <= 0:
-        # A zero budget is a diagnostic request. No local solver was run.
         flagg = 0
-
     else:
-
-        # Retry with fresh start points when the multi-start reports failure, or when
-        # its best point is a failed solve (runs that start where every solve
-        # fails sit on a flat plateau and report convergence).
-        while (flagg <= 0 or not math.isfinite(fval)) and attempt < maxAttempts:
-
+        while attempt < maxAttempts:
             attempt += 1
-
             if attempt > 1:
                 starts = makeStarts()
                 if bestP is not None:
-                    starts[-1] = bestP  # try to confirm the best finite point
+                    starts[-1] = bestP
                 initialguess = np.vstack([initialguess, starts])
 
+            rescale = Struct(run=False, scaleBefore=fscale, scaleAfter=fscale, exitflag=math.nan,
+                             improved=False, objective=math.nan, endpoint=np.full(7, np.nan))
             Pq, fvalq, flagg, allmins = _multistart(fqs, toQ(starts), nFree, optim, solver_trace, attempt)
+            fvs = np.array([_localUnbound(r.Fval) for r in allmins]) * fscale
+            exitflags = np.array([r.Exitflag for r in allmins], dtype=int)
+            # A failed solve can identify the next starting point. Its exit
+            # flag is kept intact, and it can never certify a fit.
+            for k, (r, value) in enumerate(zip(allmins, fvs), 1):
+                candidate = fromQ(r.X)
+                start_trace.append((attempt, k, r.Exitflag, value, *candidate))
+                if math.isfinite(value) and value < bestFval:
+                    bestP, bestFval = candidate, float(value)
 
-            if Pq is None:
-                fval = math.inf
-            else:
-                P = fromQ(Pq)
-                fval = _localUnbound(fvalq) * fscale
+            fval = _localUnbound(fvalq) * fscale if Pq is not None else math.inf
+            if flagg <= 0 or not math.isfinite(fval):
+                flagg = min(flagg, 0)
+                continue
+            P = fromQ(Pq)
+            if fval - bestFval > _objective_tolerance(method1, bestFval):
+                inferior_attempts += 1
+                flagg = 0
+                continue
 
-            if allmins:
-                fvs = np.array([_localUnbound(r.Fval) for r in allmins]) * fscale
-                idx = int(np.argmin(fvs))
-                fv = fvs[idx]
-                if math.isfinite(fv) and fv < bestFval:
-                    bestFval = float(fv)
-                    bestP = fromQ(allmins[idx].X)
-                okRun = np.array([r.Exitflag > 0 for r in allmins]) & np.isfinite(fvs)
-                # A local solver can report success on a flat, poor plateau
-                # even after a better point has already been evaluated.
-                # Retry from that point before accepting the fit. Use the
-                # same objective tolerance as startAgreement.
-                if flagg > 0 and fval > bestFval + 1e-4 * max(1, abs(bestFval)):
-                    flagg = 0
-                    inferior_attempts += 1
-                if flagg > 0 and np.any(okRun):
-                    startAgreement = float(
-                        np.sum(okRun & (fvs <= fval + 1e-4 * max(1, abs(fval)))) / np.sum(okRun)
+            # Confirm the solution if the objective scale has changed by
+            # more than a factor of 100. Do not change the next retry's scale.
+            scale_new = max(abs(fval), 1.0)
+            if scale_new < 1e-2 * fscale or scale_new > 1e2 * fscale:
+                rescale.run = True
+                rescale.scaleAfter = scale_new
+                try:
+                    qc, fc2, flc = _local_solve(
+                        lambda U: fqs(U, scale_new), toQ(P)[0], nFree, optim, solver_trace, attempt, 0
                     )
+                    fc2 = _localUnbound(fc2) * scale_new
+                    rescale.exitflag = flc
+                    rescale.objective = fc2
+                    if math.isfinite(fc2):
+                        rescale.endpoint = fromQ(qc)
+                    if math.isfinite(fc2) and fc2 < bestFval:
+                        bestP, bestFval = rescale.endpoint, fc2
+                    if flc > 0 and math.isfinite(fc2) and fc2 < fval:
+                        P, fval = rescale.endpoint, fc2
+                        rescale.improved = True
+                except (FloatingPointError, OverflowError, np.linalg.LinAlgError):
+                    solver_trace.append((attempt, 0, 0, np.nan, 0, -2))
+
+            # Recheck in original units, including a potentially better
+            # unsuccessful confirmation. Never accept an unconfirmed improvement.
+            evaluation = growthObjective(P, elapsed, ydata, flag1, method1, full_output=True,
+                                         condition_on_first=condition_on_first)
+            checked = evaluation[0]
+            if not math.isfinite(checked) or checked - bestFval > _objective_tolerance(method1, bestFval):
+                inferior_attempts += 1
+                flagg = 0
+                continue
+            final_eval = evaluation
+            break
 
     if flagg > 0 and not math.isfinite(fval):
-        flagg = 0  # a "converged" failed solve is not a solution
+        flagg = 0
 
     if flagg <= 0:
         if bestP is not None:
@@ -833,8 +870,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
                 "The multi-start did not converge cleanly after %d attempts; returning the best finite point for diagnostics (fval = %g)."
                 % (attempt, bestFval),
             )
-            P = bestP
-            fval = bestFval
+            P, fval = bestP, bestFval
         else:
             raise GrowthPredictError(
                 "GrowthPredict:fit_model:MaxAttemptsReached",
@@ -843,35 +879,23 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
                 % (attempt, flagg),
             )
 
-    # Rescale-and-confirm pass. The objective was divided by |f(z0)|. When the seed
-    # is far from the optimum, the scaled objective at the optimum is tiny and
-    # the relative tolerances were much looser than intended (and the other
-    # way round when the seed could not be evaluated). If the scale is off by more
-    # than a factor of 100, run one more local solve from P with the scale reset.
-    rescale = Struct(run=False, scaleBefore=fscale, scaleAfter=fscale, exitflag=math.nan, improved=False)
-    fscaleNew = max(abs(fval), 1.0)
-    if nFree > 0 and flagg > 0 and math.isfinite(fval) and (fscaleNew < 1e-2 * fscale or fscaleNew > 1e2 * fscale):
-        rescale.run = True
-        rescale.scaleAfter = fscaleNew
-        try:
-            qc, fc2, flc = _local_solve(
-                lambda U: fqs(U, fscaleNew), toQ(P)[0], nFree, optim, solver_trace, attempt, 0
-            )
-            fc2 = _localUnbound(fc2) * fscaleNew
-            rescale.exitflag = flc
-            if flc > 0 and math.isfinite(fc2) and fc2 < fval:
-                P = fromQ(qc)
-                fval = fc2
-                rescale.improved = True
-        except (FloatingPointError, OverflowError, np.linalg.LinAlgError):
-            solver_trace.append((attempt, 0, 0, np.nan, 0, -2))  # keep the multi-start point
-        fscale = fscaleNew
-
-    # Final evaluation: fval, fitcurve and residual from ONE call at the returned P.
-    # This call raises if the curve cannot be evaluated.
     optimizerFval = fval
-    fval, fitcurve, _ = growthObjective(P, elapsed, ydata, flag1, method1, full_output=True,
-                                       condition_on_first=condition_on_first)
+    if final_eval is None:
+        final_eval = growthObjective(P, elapsed, ydata, flag1, method1, full_output=True,
+                                     condition_on_first=condition_on_first)
+    fval, fitcurve, _ = final_eval
+    # Only the final batch contributes to the rates. Previous batches are
+    # kept in startTrace. A polish may move the optimum away from every start.
+    ok = (exitflags > 0) & np.isfinite(fvs)
+    n_attempted = int(fvs.size)
+    n_converged = int(ok.sum())
+    tol = _objective_tolerance(method1, fval)
+    n_near = int(np.count_nonzero(np.abs(fvs[ok] - fval) <= tol)) if flagg > 0 else 0
+    startAgreement = math.nan
+    if flagg > 0 and nFree == 0:
+        startAgreement = 1.0
+    elif flagg > 0 and n_converged >= 2:
+        startAgreement = n_near / n_converged
 
     residual = fitcurve - ydata
 
@@ -914,11 +938,16 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
             data1, P, fixI0, numstartpoints, DT, flagX, forecastingperiod, wideopts, method1=method1, rng=rng
         )
 
-        if res2.flagg > 0 and (flagg <= 0 or res2.fval < fval):
+        # A materially better but unconfirmed endpoint in the expanded
+        # box also invalidates the original boundary fit.
+        unconfirmed = (res2.flagg <= 0 and math.isfinite(res2.fval)
+                       and fval - res2.fval > _objective_tolerance(method1, res2.fval))
+        if (res2.flagg > 0 and (flagg <= 0 or res2.fval < fval)) or unconfirmed:
             warn(
                 "GrowthPredict:fit_model:RBoundsWidened",
                 "The fit ended on the data-derived bound of r (%g in [%g, %g]); refitted with r in [%g, %g]: "
-                "r = %g, objective %g -> %g." % (P[0], LB[0], UB[0], wLB[0], wUB[0], res2.P[0], fval, res2.fval),
+                "r = %g, objective %g -> %g, exit flag %g."
+                % (P[0], LB[0], UB[0], wLB[0], wUB[0], res2.P[0], fval, res2.fval, res2.flagg),
             )
             diag2 = res2.fitDiagnostics
             diag2.rBoundsWidened = True
@@ -946,7 +975,7 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         logscaleMask=tf,
         seed=z0,
         objectiveAtSeed=f0,
-        objectiveScale=fscale,
+        objectiveScale=rescale.scaleAfter,
         optimizerObjective=optimizerFval,
         finalObjective=fval,
         exitflag=flagg,
@@ -956,6 +985,16 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         solverTraceColumns="attempt,start,round,status,success,exitflag",
         solverTrace=np.asarray(solver_trace, dtype=float).reshape(-1, 6),
         startAgreement=startAgreement,
+        convergenceRate=n_converged / n_attempted if n_attempted else math.nan,
+        nearOptimalRate=n_near / n_attempted if n_attempted and flagg > 0 else math.nan,
+        nAttempted=n_attempted,
+        nConverged=n_converged,
+        nNearOptimal=n_near,
+        agreementTolerance=tol,
+        startObjectives=fvs,
+        startExitflags=exitflags,
+        startTraceColumns="attempt,start,exitflag,objective,r,p,a,K,I0,alpha,d",
+        startTrace=np.asarray(start_trace, dtype=float).reshape(-1, 11),
         numberOfStarts=int(starts.shape[0]),
         rescalePass=rescale,
         atLB=atLB,

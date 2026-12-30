@@ -11,7 +11,7 @@ function tests = test_rInterval
 %   reproduces the README quick-start estimates. Tolerances are loose enough
 %   for differences between optimizers.
 %
-%   Requires the Optimization and Global Optimization Toolboxes.
+%   Requires Optimization Toolbox for fmincon.
 
 tests = functiontests(localfunctions);
 

@@ -277,7 +277,7 @@ def _run(
             "param_rs", "param_as", "param_ps", "param_Ks", "param_I0s", "param_alphas", "param_ds",
             "MCSES", "MCSE_LBs", "MCSE_UBs", "MCSE_SCIs", "SCIs",
             "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs",
-            "startAgreements", "bestFitOnBounds", "RMSECSS", "MSECSS", "MAECSS", "PICSS", "MISCSS",
+            "startAgreements", "startDiagnostics", "bestFitOnBounds", "RMSECSS", "MSECSS", "MAECSS", "PICSS", "MISCSS",
             "RMSEFSS", "MSEFSS", "MAEFSS", "PIFSS", "MISFSS", "WISCSS", "WISFSS", "quantilescs",
             "quantilesfs", "AICcs", "scoresByHorizon",
         )
@@ -676,6 +676,12 @@ def _run(
                 "the confidence interval is limited by the bounds set in fit_model." % (i, _join(boundLimited)),
             )
 
+        if fitDiagnostics_model1d.nConverged == 1 and fitDiagnostics_model1d.nAttempted > 1:
+            warn(
+                "GrowthPredict:SingleConvergedStart",
+                "Window %d: just 1 of %d starts converged. Agreement is undefined."
+                % (i, fitDiagnostics_model1d.nAttempted),
+            )
         if fitDiagnostics_model1d.startAgreement < 0.5:
             warn(
                 "GrowthPredict:StartAgreement",
@@ -689,6 +695,7 @@ def _run(
         acc["fracLBs"].append(fracLB)
         acc["fracUBs"].append(fracUB)
         acc["startAgreements"].append(fitDiagnostics_model1d.startAgreement)
+        acc["startDiagnostics"].append([fitDiagnostics_model1d[key] for key in gpio.START_DIAGNOSTIC_COLUMNS])
         acc["bestFitOnBounds"].append(bestFitOnBound.astype(float))
 
         # Standard error of the bootstrap MEAN (the only column before v1.2.0; kept
@@ -746,6 +753,7 @@ def _run(
         window = dict(
             # settings
             run_id=os.path.basename(output_dir), **bootstrap_status,
+            startDiagnosticNames=",".join(gpio.START_DIAGNOSTIC_COLUMNS),
             cadfilename1=cadfilename1, caddisease=caddisease, datatype=datatype, method1=method1, dist1=dist1,
             dist1_boot=dist1_boot, poissonFallback=poissonFallback, numstartpoints=numstartpoints,
             numstartpoints_boot=numstartpoints_boot, M=M, flag1=flag1, model_name1=model_name1, fixI0=fixI0,
@@ -784,6 +792,7 @@ def _run(
 
     summary = {key: _stack(val) for key, val in acc.items()}
 
+    summary["startDiagnosticNames"] = ",".join(gpio.START_DIAGNOSTIC_COLUMNS)
     AICcs = summary["AICcs"]
 
     scoresByHorizon = summary["scoresByHorizon"] if summary["scoresByHorizon"].size else np.zeros((0, 12))
@@ -795,8 +804,8 @@ def _run(
         {
             key: summary[key]
             for key in (
-                "param_rs", "param_as", "param_ps", "param_Ks", "param_I0s", "param_alphas", "param_ds",
-                "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs", "startAgreements", "bestFitOnBounds",
+                "startDiagnosticNames", "param_rs", "param_as", "param_ps", "param_Ks", "param_I0s", "param_alphas", "param_ds",
+                "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs", "startAgreements", "startDiagnostics", "bestFitOnBounds",
             )
         },
     )  # fmt: skip

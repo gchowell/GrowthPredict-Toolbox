@@ -13,7 +13,7 @@ function tests = test_gompertz
 %   re-implementation of the fit (same model, objective, bounds, seed and start
 %   points; scipy least squares in place of fmincon).
 %
-%   Requires the Optimization and Global Optimization Toolboxes.
+%   Requires Optimization Toolbox for fmincon.
 
 tests = functiontests(localfunctions);
 

@@ -4,6 +4,19 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.5 (2026-12-29)
+
+MATLAB and Python now check whether a successful optimizer run missed a better finite point. The growth equations, parameter bounds and default iteration budget are unchanged.
+
+- Poisson and negative binomial fits use an absolute gap of 0.01 in the unscaled negative log-likelihood, plus a roundoff allowance. Least squares retains its existing tolerance.
+- When a better point exceeds that tolerance, the solver retries from it. A failed start can supply a new seed. The runners withhold results if the fit remains unconfirmed after the allowed retries.
+- MATLAB calls `fmincon` at each start and retains failed endpoints. Both implementations compute agreement against the final objective after refinement. MATLAB's earlier agreement over grouped solutions is not directly comparable.
+- The rolling diagnostics CSV keeps its first 37 columns and adds eight fields. Read `convergenceRate` and `nearOptimalRate` alongside `startAgreement`. Agreement is undefined when only one start converges.
+
+**Rerun** analyses that used a short solver budget, had failed starts or relied on agreement to assess fit reliability. Refit from the original observations to regenerate diagnostics. Updated fits and bootstrap retries can change forecasts, intervals and scores.
+
+[Validation and NYC example](docs/validation/v1.2.5.md)
+
 ## v1.2.4 (2026-12-22)
 
 Reliability update for both MATLAB and Python. The default local initial state, growth equations and latent saturation constraint are unchanged.

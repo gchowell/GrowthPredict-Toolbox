@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.4.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.5.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -23,10 +23,11 @@ cd(fullfile(pwd, 'forecasting_growthmodels code'))
 | MATLAB product | Where it is used |
 | --- | --- |
 | Optimization Toolbox | Constrained parameter estimation with `fmincon`. |
-| Global Optimization Toolbox | Optimization from multiple starting points with `MultiStart`. |
 | Statistics and Machine Learning Toolbox | Sampling from the observation distributions and evaluating generation-interval distributions. |
-| Curve Fitting Toolbox | The multi-window forecast plotting functions call `smooth` for parameter trends. The single-window example below uses the first three products. |
+| Curve Fitting Toolbox | The multi-window forecast plotting functions call `smooth` for parameter trends. The single-window example below uses the first two products. |
 | Parallel Computing Toolbox | Optional for parallel local solves in `fit_model`. The supplied runners use serial optimization. |
+
+The multistart search calls `fmincon` once per starting point and no longer requires Global Optimization Toolbox. The solver uses `lhsdesign` for box-wide starts when available and uniform sampling otherwise.
 
 ## Quick start
 
@@ -246,7 +247,7 @@ In rolling summaries, `time` is the one-based window-start row. In trajectory fi
 | --- | --- |
 | `bootstrap-status-rollingwindow-*.csv` | Requested, accepted, retried and unresolved bootstrap fits by window. |
 | `parameters-rollingwindow-*.csv` | The columns labeled `estimate` contain the **fit to the observed data**. `LB` and `UB` are bootstrap percentile limits. The exported label `K0` denotes $K$. |
-| `diagnostics-rollingwindow-*.csv` | Each window's optimizer agreement statistic (`startAgreement`) and each parameter's bootstrap median, lower- and upper-bound hit fractions, flag for an estimate outside its interval, and flag for a best fit on a bound. |
+| `diagnostics-rollingwindow-*.csv` | Each window's [optimizer diagnostics](#optimizer-diagnostics) and each parameter's bootstrap median, lower- and upper-bound hit fractions, flag for an estimate outside its interval, and flag for a best fit on a bound. |
 | `AICcs-rollingwindow-*.csv` | AICc, its likelihood and penalty components, and the parameter count. See [Interpreting AICc exports](#interpreting-aicc-exports). |
 | `MCSES-rollingwindow-*.csv` | Monte Carlo standard errors of the reported interval, from 500 resamples of the bootstrap estimates of each window. For each parameter: `_MCSE_CI_LB` and `_MCSE_CI_UB` (the 2.5% and 97.5% limits), `_MCSE_SCI` (the log span) and `_SE_bootmean` (the bootstrap standard deviation divided by $\sqrt{B}$, the only column before version 1.2.0). The last two columns give `B` and the number of resamples. Fixed parameters have `NaN`. Compare a limit's standard error with the width of the interval to judge whether `B` is large enough. |
 | `SCIS-rollingwindow-*.csv` | The interval span $\log_{10}(\mathrm{UB}/\mathrm{LB})$. It is `NaN` unless both limits are positive. |
@@ -256,11 +257,31 @@ In rolling summaries, `time` is the one-based window-start row. In trajectory fi
 | `performance-forecasting-byHorizon-*.csv`, `performance-forecasting-summary-*.csv` | Forecast scores of the model and of the flat baseline at every horizon, per window and averaged over the windows. See [Scores at each horizon and the baseline](#scores-at-each-horizon-and-the-baseline). |
 | `Forecast-growthModel-*.mat` | One workspace per window, including `P_model1d` (observed-data estimate), `Phatss_model1` (bootstrap parameter draws), `fitDiagnostics_model1d` (optimizer details) and `forecast_model12` (predictive draws). Fit-only filenames have `forecastingperiod-0`. |
 
-When reading a parameter interval, first check whether the best fit reached a bound and how often refits reached that same bound. A displayed interval endpoint can reflect an optimizer limit. The runners warn when more than 5% of refits hit either individual bound, when the observed-data estimate lies outside its bootstrap interval, or when `startAgreement` is below 0.5. This last statistic compares the converged local solutions returned by `MultiStart` with the best objective. Fixed parameters have `NaN` bound-hit fractions. [Bound-hit calculation](forecasting_growthmodels%20code/boundHitFractions.m)
+When reading a parameter interval, first check whether the best fit reached a bound and how often refits reached that same bound. A displayed interval endpoint can reflect an optimizer limit. The runners warn when more than 5% of refits hit either individual bound, when the observed-data estimate lies outside its bootstrap interval, or when `startAgreement` is below 0.5. The runners also warn if only one of several starts converges. Fixed parameters have `NaN` bound-hit fractions. [Bound-hit calculation](forecasting_growthmodels%20code/boundHitFractions.m)
 
 **A window needs a successful observed fit and all `B` successful refits.** The runner requires positive termination and finite results. It retries a failed bootstrap fit once on the identical simulated data, using additional starts and a smaller default finite-difference step. Explicit solver settings still apply. If any refit remains unresolved, the runner stops before issuing that window's intervals and scores. Incomplete runs are excluded from automatic plot selection. A finite solution returned for diagnostics with a nonpositive flag is ineligible for inference.
 
 Inspect `bootExitflag`, `bootFval`, `bootAttempts`, `bootErrors` and `bootAccepted` in the window MAT file or `failed-bootstrap-*.mat`. The two attempt columns refer to the initial call and its retry. A missing second flag means no retry was needed. A caught numerical exception has flag `-Inf` and an error identifier. See `fitDiagnostics_model1d.solverTrace` and `solverTraceColumns` for observed-fit termination details.
+
+### Optimizer diagnostics
+
+Read the three rates together. For example, if 2 of 14 starts converge and only 1 reaches the final objective within tolerance, agreement is 50%, but only 7.1% of all starts reach that fit.
+
+| Statistic | Calculation | What it measures |
+| --- | --- | --- |
+| `convergenceRate` | `nConverged / nAttempted` | Fraction of starts with a successful exit and a finite objective |
+| `startAgreement` | `nNearOptimal / nConverged` | Fraction of converged starts within tolerance of the final fit |
+| `nearOptimalRate` | `nNearOptimal / nAttempted` | Fraction of all starts that both converge and reach that tolerance |
+
+Counts describe the last batch of the selected search. They exclude earlier batches and the separate refinement solve. A fit with fewer than two converged starts has undefined agreement (`NaN`). A fully fixed model has zero starts, undefined rates and agreement of 1 by convention. Earlier MATLAB versions grouped nearby solutions with `MultiStart`, so their agreement values are not directly comparable.
+
+For Poisson and negative binomial fits, `agreementTolerance` is 0.01 in unscaled negative log-likelihood units plus `100 * eps(max(1, abs(reference)))` for roundoff. An omitted log-factorial constant cancels in the difference. Least squares uses `1e-4 * max(1, abs(reference))`. The final objective after any refinement is the reference for agreement.
+
+If a better finite point beats the best successful fit by more than the tolerance, the solver retries with that point among the starts. Each search allows up to three batches. A failed solve can provide a seed, but only successful termination can confirm a fit. An unresolved improvement, including one from a wider search over `r`, prevents inference for that window.
+
+The diagnostics CSV retains its first 37 columns and appends `nAttempted`, `nConverged`, `nNearOptimal`, `convergenceRate`, `nearOptimalRate`, `agreementTolerance`, `attempts` and `inferiorAttempts`. The last two count search batches and batches rejected for an inferior result. Bootstrap retries are tracked separately.
+
+In each window MAT file, `fitDiagnostics_model1d.startTrace` records each start across batches of the selected search, including failures. Read the column names from `startTraceColumns`. The fields `startObjectives` and `startExitflags` describe the last batch, and `rescalePass` records any refinement.
 
 ### Interpreting AICc exports
 
@@ -334,10 +355,10 @@ Scripts from earlier analyses that the runners and tests do not use are in the c
 Run the full native validation in a fresh MATLAB session from the code folder. The public runners close figures. The integration check uses a temporary copy of the example data.
 
 ```matlab
-report = validateGrowthPredict124();
+report = validateGrowthPredict125();
 ```
 
-The command runs eleven function-based suites (73 tests), fourteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. See the [v1.2.4 validation notes](docs/validation/v1.2.4.md), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
+The command runs eleven function-based suites (73 tests), fourteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous command `validateGrowthPredict124()` forwards to the current validator. See the [v1.2.5 validation notes](docs/validation/v1.2.5.md), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
 
 ## Citation and license
 

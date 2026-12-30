@@ -116,7 +116,12 @@ def test_quick_start_estimates(quick):
     assert perf[0, 2] > 0 and perf[0, 3] >= perf[0, 2] ** 2 * 0.999 and perf[0, 5] > 0
 
     names, diag = table(out, "diagnostics-rollingwindow-%s-tstart-1-tend-1-calibrationperiod-20-horizon-4-Mpox-cases.csv" % QUICK)
-    assert len(names) == 2 + 5 * 7 and names[1] == "startAgreement" and names[-1] == "d best fit on bound"
+    assert names[1] == "startAgreement" and names[36] == "d best fit on bound"
+    assert names[37:] == ["nAttempted", "nConverged", "nNearOptimal", "convergenceRate",
+                          "nearOptimalRate", "agreementTolerance", "attempts", "inferiorAttempts"]
+    tried, ok, near, rate, near_rate, tol, attempts, inferior = diag[0, 37:]
+    assert tried >= ok >= near >= 0 and ok >= 2 and tol > 0 and attempts > inferior >= 0
+    np.testing.assert_allclose([rate, near_rate, diag[0,1]], [ok/tried, near/tried, near/ok])
     assert 0.5 <= diag[0, 1] <= 1
 
 
@@ -136,6 +141,9 @@ def test_quick_start_mat_file(quick, mpox):
     assert gpio.scalar(W.dist1_boot) == 0 and gpio.scalar(W.poissonFallback) == 0
     diag = W.fitDiagnostics_model1d[0, 0]
     assert diag.LB.shape == (1, 7) and diag.UB.shape == (1, 7)
+    assert diag.startTrace.shape[1] == 11
+    np.testing.assert_allclose(W.startDiagnostics[0],
+                               [gpio.scalar(getattr(diag, key)) for key in gpio.START_DIAGNOSTIC_COLUMNS])
     np.testing.assert_allclose(diag.UB.ravel()[0], 10 * np.max(mpox[:20, 1]))  # r in [1e-4, 10*max(y)]
     np.testing.assert_allclose(W.forecast_model1, quick["forecast_model1"])
     # every refit starts at the fixed first observation
@@ -345,7 +353,7 @@ def test_rolling_forecasts(rolling):
     sci_names, sci_t = table(out, "SCIS-rollingwindow-%s-%s" % (QUICK, tail))
     assert not np.any(np.isinf(sci_t)) and np.all(sci_t[:, [1, 4]] > 0)  # r and K: positive finite spans
 
-    for prefix, ncol in (("MCSES-rollingwindow", 23), ("SCIS-rollingwindow", 6), ("diagnostics-rollingwindow", 37),
+    for prefix, ncol in (("MCSES-rollingwindow", 23), ("SCIS-rollingwindow", 6), ("diagnostics-rollingwindow", 45),
                          ("performance-calibration", 6), ("performance-forecasting", 6), ("AICcs-rollingwindow", 7)):  # fmt: skip
         _, t = table(out, "%s-%s-%s" % (prefix, QUICK, tail))
         assert t.shape == (3, ncol), prefix
