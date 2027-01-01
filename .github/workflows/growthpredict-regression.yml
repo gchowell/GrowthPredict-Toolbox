@@ -1,0 +1,103 @@
+name: GrowthPredict regression tests
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  matlab:
+    name: MATLAB R2024a
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install MATLAB and required toolboxes
+        uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3.2.1
+        with:
+          release: R2024a
+          products: >-
+            Optimization_Toolbox
+            Statistics_and_Machine_Learning_Toolbox
+            Curve_Fitting_Toolbox
+
+      # The release validator also runs standalone checks and the integration test.
+      - name: Run the complete MATLAB validation
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3.4.1
+        with:
+          generate-summary: false
+          command: |
+            cd(fullfile(pwd, 'forecasting_growthmodels code'));
+            report = validateGrowthPredict127();
+            assert(report.standalonePassed >= 16, 'Missing v1.2.7 standalone checks.');
+            fid = fopen(getenv('GITHUB_STEP_SUMMARY'), 'a');
+            fprintf(fid, '### MATLAB R2024a\n\n');
+            fprintf(fid, '- Function tests passed %d/%d\n', report.functionPassed, report.functionTests);
+            fprintf(fid, '- Standalone checks passed %d/%d\n', report.standalonePassed, report.standaloneTests);
+            fprintf(fid, '- Integration test passed\n');
+            fclose(fid);
+
+  python:
+    name: Python 3.12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: python
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: python/pyproject.toml
+
+      - name: Install GrowthPredict and test dependencies
+        run: |
+          python -m pip install -e '.[test]'
+          python -m pip check
+
+      - name: Run all Python tests including slow tests
+        id: pytest
+        run: python -m pytest -q -ra --junitxml="$RUNNER_TEMP/pytest.xml"
+
+      - name: Report results and check for missing tests
+        if: "!cancelled() && steps.pytest.outcome != 'skipped'"
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path(os.environ["RUNNER_TEMP"]) / "pytest.xml"
+          cases = list(ET.parse(report).iter("testcase"))
+          failed = sum(c.find("failure") is not None or c.find("error") is not None for c in cases)
+          skipped = sum(c.find("skipped") is not None for c in cases)
+          passed = len(cases) - failed - skipped
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print("### Python 3.12\n", file=out)
+              print(f"Passed {passed}/{len(cases)} · Failed {failed} · Skipped {skipped}", file=out)
+          # The v1.2.7 checkout has 396 tests. Allow new tests automatically.
+          if failed or skipped or passed < 396:
+              raise SystemExit(f"Incomplete regression suite. Passed {passed}, failed {failed}, skipped {skipped}.")
+          PY
