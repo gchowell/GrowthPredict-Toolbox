@@ -5,6 +5,8 @@ function   [AICcs,forecast_model1,scoresByHorizon,summaryByHorizon]=Run_Forecast
 % <============================================================================>
 
 % Fitting and forecasting model to epidemic data with quantified uncertainty
+% See inference-status.csv for withheld windows. Returned trajectories are
+% NaN if the final window is withheld. AICc and output rows keep their indices.
 %
 % Third and fourth outputs (optional): the forecast scores of the model and of
 % the flat baseline (baselineForecast.m) at every horizon, one row per window,
@@ -292,16 +294,16 @@ useDefaultInitial=growthValidateWindows(data,tstart1,tend1,windowsize1,forecasti
 runPrefix=growthBeginRun('forecast',data,cadfilename1,caddisease,datatype,flag1,fixI0, ...
     method1,dist1,tstart1,tend1,windowsize1,forecastingperiod,M,numstartpoints,fitopts,baselineWindow,getperformance);
 bootstrapStatus=zeros(tend1-tstart1+1,7);
-requestedBootstrap = M * numel(tstart1:1:tend1);
+requestedBootstrap = M*(tend1-tstart1+1);
+attemptedBootstrap = 0;
 acceptedBootstrap = 0;
+% inferenceLog grows in window order, including withheld forecasts.
 
 for i=tstart1:1:tend1  %rolling window analysis
 
     if (tend1-tstart1)>10
         close all
     end
-
-    figure(100+i)
 
     t_window=i:1:i+windowsize1-1;
 
@@ -313,134 +315,111 @@ for i=tstart1:1:tend1  %rolling window analysis
     data_all=data(i:end,2);
     timevect_all=DT*data(i:end,1);
 
-    % Only substitute the documented seed for a default fixed state.
-    if useDefaultInitial && datac(1)==0
-        warning('GrowthPredict:FirstPointZero',['Window %d: the first data point is zero. ' ...
-            'Using 0.01 as the fixed starting state. Consider fixI0 = 0 or a later tstart1.'],i)
-        datac(1)=0.01;
-    end
-
-    I0=datac(1);
-
-    data1=[data(t_window,1) datac];
-
-    params0=initialParams(datac,flag1);
-
-
-    [P_model1d,residual_model1, fitcurve_model1d, forecastcurve_model1, timevect2, initialguess,fval,exitflag_model1d,fitDiagnostics_model1d]=fit_model(data1,params0,fixI0,numstartpoints,DT,flag1,0,fitopts);
-
-
-    %plot(timevect1,data1(:,2),'ko')
-    %hold on
-    %plot(timevect1, fitcurve_model1d,'r--')
-
-    %xlabel('Time')
-    %ylabel('Cases')
-
-    % Count likelihoods: complete fval to the full log-likelihood of the informative
-    % observations under the fitted observation law (zero for least squares).
-    if ~isfinite(exitflag_model1d) || exitflag_model1d<=0 || ...
-            ~all(isfinite([fval;P_model1d(:);fitcurve_model1d(:);forecastcurve_model1(:)]))
-        failureFile=fullfile(runPrefix,sprintf('failed-observed-%d.mat',i));
-        save(failureFile,'i','fval','exitflag_model1d','fitDiagnostics_model1d','-mat');
-        error('GrowthPredict:ObservedFitFailed', ...
-            'Window %d: observed fit did not converge. No inference issued. See %s',i,failureFile);
-    end
-    conditioned = fitDiagnostics_model1d.conditionOnFirst;
-    effectiveConditionOnFirst=conditioned;
-    nFree = fitDiagnostics_model1d.nFree;
-    numparams = nFree + (method1 == 0);
-    % getAICc stops with GrowthPredict:getAICc:tooFewData when the window has fewer
-    % than k + 2 informative observations: one rule for both runners (v1.2.0).
-    fvalAdjustAICc=growthAICcCountAdjustment(method1,data1(:,2),conditioned);
-
-    [AICc,part1,part2,numparams,nEff]=getAICc(method1,dist1,flag1,conditioned,fval,length(data1(:,1)),fvalAdjustAICc,nFree);
-
-    AICcs=[AICcs;[i AICc part1 part2 numparams]];
-
-    poissonFallback=false; % set when dist1=2 is requested but the data are not over-dispersed
-
-    if (method1==0 & dist1==1) 
-
-        factor1=1;
-
-    elseif (method1==0 & dist1==2)  % estimate <factor1> which is the variance to mean ratio to scale the NB error structure
-
-        % Pearson dispersion of the data around the FITTED curve (quasi-Poisson estimator),
-        % so that the epidemic trend is not counted as noise. It replaces the var/mean ratio
-        % of 7-point windows of the raw data (getMeanVarianceRatio), which the trend inflates.
-        % numparams also counts the Gaussian variance of the least-squares fit, hence the -1.
-        [factor1,dispInfo]=estimatePearsonDispersion(data1(:,2),fitcurve_model1d,numparams-1,1,conditioned);
-
-        if ~isfinite(factor1)
-            warning('GrowthPredict:Dispersion',['Window %d: the dispersion cannot be estimated (%d usable points for %d curve parameters). ' ...
-                'Using Poisson bootstrap noise for this window.'],i,dispInfo.nUsed,numparams-1)
-        end
-
-        % VAR = factor1*mean needs factor1 > 1. Not over-dispersed -> Poisson noise for THIS
-        % window's bootstrap only (dist1_boot); dist1 and the output file names are unchanged.
-        if ~isfinite(factor1) || factor1<=1
-            poissonFallback=true;
-            factor1=1;
-        end
-
-    elseif method1==0 & dist1==0 % normal distribution of the error structure
-
-        var1 = growthGaussianVariance(fitcurve_model1d - datac, nEff, nFree);
-        factor1=sqrt(var1);
-
-    elseif method1==1
-        dist1=1;
-        factor1=1;
-
-    elseif method1==3
-
-        dist1=3;
-        alpha=P_model1d(6); % VAR=mean+alpha*mean;
-        factor1=alpha;
-
-    elseif method1==4
-
-        dist1=4;
-        alpha=P_model1d(6); % VAR=mean+alpha*mean^2;
-        factor1=alpha;
-
-    elseif method1==5
-
-        dist1=5;
-
-        alpha=P_model1d(6); % VAR=mean+alpha*mean^d;
-        d=P_model1d(7);
-
-        factor1=alpha;
-
-    end
-
-
-    % <===========================================================================================>
-    % <======= Derive parameter uncertainty of the best fitting models and save results ================================>
-    % <===========================================================================================>
-
-
-    dist1_boot=dist1;
-    if poissonFallback, dist1_boot=1; end
-    [fit_model1,forecast_model1,forecast_model12,Phatss_model1,bootLB,bootUB, ...
-        f_model1_sims,timevect2,bootExitflag,bootFval,bootAttempts,bootAccepted,bootErrors] = ...
-        growthBootstrapWindow(data(t_window,1),P_model1d,fitcurve_model1d,fitDiagnostics_model1d, ...
-        M,method1,dist1_boot,factor1,d,DT,flag1,forecastingperiod,numstartpoints_boot,fitopts);
-    accepted=sum(bootAccepted);
-    retried=sum(~isnan(bootExitflag(:,2)));
-    if accepted~=M
-        failureFile=fullfile(runPrefix,sprintf('failed-bootstrap-%d.mat',i));
-        save(failureFile,'i','M','f_model1_sims','bootExitflag','bootFval','bootAttempts', ...
-            'bootAccepted','bootErrors','effectiveConditionOnFirst','-mat');
-        error('GrowthPredict:BootstrapIncomplete', ...
-            'Window %d: %d of %d refits unresolved after retry. No intervals issued. See %s',i,M-accepted,M,failureFile);
-    end
-    acceptedBootstrap=acceptedBootstrap+accepted;
-    bootstrapStatus(i-tstart1+1,:)=[i exitflag_model1d conditioned M accepted retried M-accepted];
-
+    windowFile=strcat(runPrefix,'Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat');
+    % A fresh window result separates numerical success from statistical validity.
     datalatest=data(i:end,1:2);
+    w=growthAnalyzeWindow(data(t_window,1:2),i,fixI0,useDefaultInitial,flag1,method1, ...
+        dist1,numstartpoints,M,numstartpoints_boot,DT,forecastingperiod,fitopts,runPrefix);
+    inferenceDiagnostics=w.inferenceDiagnostics;
+    inferenceStatus=inferenceDiagnostics.status;
+    inferenceEligible=inferenceDiagnostics.forecastEligible;
+    index=i-tstart1+1;
+    inferenceLog(index)=inferenceDiagnostics;
+    conditioned=inferenceDiagnostics.conditionOnFirst;
+    effectiveConditionOnFirst=conditioned;
+    exitflag_model1d=w.exitflag_model1d;
+    fval=w.fval; AICc=w.AICc; part1=w.part1; part2=w.part2;
+    numparams=w.numparams; nEff=w.nEff;
+    AICcs(end+1,1:5)=[i AICc part1 part2 numparams];
+    attemptedBootstrap=attemptedBootstrap+w.requested;
+    accepted=w.accepted; retried=w.retried;
+    acceptedBootstrap=acceptedBootstrap+accepted;
+    bootstrapStatus(index,:)=[i exitflag_model1d conditioned w.requested accepted retried w.requested-accepted];
+    bootExitflag=w.bootExitflag; bootFval=w.bootFval; bootAttempts=w.bootAttempts;
+    bootAccepted=w.bootAccepted; bootErrors=w.bootErrors; f_model1_sims=w.f_model1_sims;
+    P_model1d=w.P_model1d;
+    if ~inferenceEligible
+        warning('GrowthPredict:InferenceUnavailable', ...
+            'Window %d: %s. No model intervals or forecast issued.',i,inferenceStatus);
+        % Retain fitted points only if the observed model remains estimable.
+        if ~inferenceDiagnostics.fitEligible, P_model1d=NaN(1,7); end
+        fitDiagnostics_model1d=struct();
+        fitcurve_model1d=NaN(windowsize1,1);
+        if isfield(w,'fitDiagnostics_model1d')
+            fitDiagnostics_model1d=w.fitDiagnostics_model1d;
+            if inferenceDiagnostics.fitEligible, fitcurve_model1d=w.fitcurve_model1d; end
+        end
+        timevect2=[timevect1;timevect1(end)+DT*(1:forecastingperiod)'];
+        data1=data(t_window,1:2);
+        fit_model1=NaN(windowsize1,M);
+        forecast_model1=NaN(numel(timevect2),M);
+        forecast_model12=NaN(numel(timevect2),20*M);
+        point_model1=NaN(numel(timevect2),1);
+        Phatss_model1=NaN(M,7);
+        quantilesc=NaN(windowsize1,23);
+        quantilesf=NaN(forecastingperiod,23);
+        quantilescs=[quantilescs;quantilesc];
+        quantilesfs=[quantilesfs;quantilesf];
+        param_r=[P_model1d(1) NaN NaN]; param_rs(end+1,1:3)=param_r;
+        param_p=[P_model1d(2) NaN NaN]; param_ps(end+1,1:3)=param_p;
+        param_a=[P_model1d(3) NaN NaN]; param_as(end+1,1:3)=param_a;
+        param_K=[P_model1d(4) NaN NaN]; param_Ks(end+1,1:3)=param_K;
+        param_I0=[P_model1d(5) NaN NaN]; param_I0s(end+1,1:3)=param_I0;
+        param_alpha=[P_model1d(6) NaN NaN]; param_alphas(end+1,1:3)=param_alpha;
+        param_d=[P_model1d(7) NaN NaN]; param_ds(end+1,1:3)=param_d;
+        param_bootmedians(end+1,1:7)=NaN; estimOutsideCIs(end+1,1:7)=NaN;
+        fracLBs(end+1,1:7)=NaN; fracUBs(end+1,1:7)=NaN;
+        bestFitOnBounds(end+1,1:7)=NaN; MCSES(end+1,1:7)=NaN;
+        MCSE_LBs(end+1,1:7)=NaN; MCSE_UBs(end+1,1:7)=NaN;
+        MCSE_SCIs(end+1,1:7)=NaN; SCIs(end+1,1:7)=NaN;
+        startAgreements(end+1,1)=NaN;
+        startDiagnostics(end+1,:)=NaN(1,8);
+        if isfield(w,'fitDiagnostics_model1d')
+            fd=w.fitDiagnostics_model1d;
+            startAgreements(end)=fd.startAgreement;
+            startDiagnostics(end,:)=[fd.nAttempted fd.nConverged fd.nNearOptimal fd.convergenceRate ...
+                fd.nearOptimalRate fd.agreementTolerance fd.attempts fd.inferiorAttempts];
+            clear fd
+        end
+        RMSECSS(end+1,1)=NaN; MSECSS(end+1,1)=NaN; MAECSS(end+1,1)=NaN;
+        PICSS(end+1,1)=NaN; MISCSS(end+1,1)=NaN; WISCSS(end+1,1)=NaN;
+        if forecastingperiod>0
+            RMSEFSS(end+1,1)=NaN; MSEFSS(end+1,1)=NaN; MAEFSS(end+1,1)=NaN;
+            PIFSS(end+1,1)=NaN; MISFSS(end+1,1)=NaN; WISFSS(end+1,1)=NaN;
+            [scoresByHorizon_model1,baseline_model1,byHorizonColumns]= ...
+                forecastScoresByHorizon(data1,datalatest,[],[],forecastingperiod,baselineWindow);
+            scoresByHorizon=[scoresByHorizon;[repmat(i,size(scoresByHorizon_model1,1),1) scoresByHorizon_model1]];
+        end
+        if forecastingperiod==0, baseline_model1=[]; scoresByHorizon_model1=[]; end
+        % Save an explicit list so an earlier window's estimates cannot leak.
+        save(windowFile,'-mat','i','data','data1','datalatest','data_all','datac','t_window', ...
+            'timevect1','timevect2','timevect_all','DT','runPrefix','cadfilename1','caddisease','datatype', ...
+            'tstart1','tend1','windowsize1','forecastingperiod','flag1','model_name1','fixI0','method1', ...
+            'dist1','numstartpoints','numstartpoints_boot','M','getperformance','effectiveConditionOnFirst', ...
+            'AICc','AICcs','part1','part2','numparams','nEff','exitflag_model1d','fval','fitDiagnostics_model1d', ...
+            'inferenceEligible','inferenceStatus','inferenceDiagnostics','bootExitflag','bootFval', ...
+            'bootAttempts','bootAccepted','bootErrors','f_model1_sims','fit_model1','forecast_model1', ...
+            'forecast_model12','point_model1','Phatss_model1','P_model1d','fitcurve_model1d','quantilesc','quantilesf', ...
+            'param_r','param_p','param_a','param_K','param_I0','param_alpha','param_d','param_rs','param_ps', ...
+            'param_as','param_Ks','param_I0s','param_alphas','param_ds','startDiagnostics','startDiagnosticNames', ...
+            'scoresByHorizon','baseline_model1','baselineWindow','scoresByHorizon_model1');
+        clear w
+        continue
+    end
+
+    % Preserve the established MAT field names and the original plotting path.
+    data1=w.data1; datac=data1(:,2); I0=datac(1); params0=w.params0;
+    residual_model1=w.residual_model1; fitcurve_model1d=w.fitcurve_model1d;
+    forecastcurve_model1=w.forecastcurve_model1; timevect2=w.timevect2;
+    initialguess=w.initialguess; fitDiagnostics_model1d=w.fitDiagnostics_model1d;
+    nFree=w.nFree; fvalAdjustAICc=w.fvalAdjustAICc; poissonFallback=w.poissonFallback;
+    factor1=w.factor1; d=w.d; var1=w.var1; dispInfo=w.dispInfo;
+    if method1>=3, alpha=P_model1d(6); end
+    dist1_boot=w.dist1_boot;
+    fit_model1=w.fit_model1; forecast_model1=w.forecast_model1; forecast_model12=w.forecast_model12;
+    Phatss_model1=w.Phatss_model1; bootLB=w.bootLB; bootUB=w.bootUB;
+    clear w
+
 
     % <==================================================================================================>
     % <========== Get forecast performance metrics for the model (if getperformance=1) =====================================>
@@ -774,7 +753,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     % <================================ Save short-term forecast results ==================================>
     % <=========================================================================================>
 
-    save(strcat(runPrefix,'Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'-mat')
+    save(windowFile,'-mat')
 
 end % rolling window analysis
 
@@ -857,6 +836,8 @@ writetable(T,strcat(runPrefix,'parameters-rollingwindow-flag1-',num2str(flag1),'
 % Monte Carlo standard errors of the interval limits and of SCI, with the standard
 % error of the bootstrap mean (see growthMCSEColumns.m for the columns).
 [mcseValues,mcseNames]=growthMCSEColumns((tstart1:1:tend1)',5+(method1==3 || method1==4)+2*(method1==5),MCSE_LBs,MCSE_UBs,MCSE_SCIs,MCSES,M,mcseResamples);
+mcseValues(:,end-1)=bootstrapStatus(:,4);
+mcseValues(~[inferenceLog.bootstrapEligible]',end)=0;
 T2 = array2table(mcseValues);
 T2.Properties.VariableNames = mcseNames;
 
@@ -951,7 +932,7 @@ separator = '<==================================================================
 
 % Display options_fit.m header
 disp(separator);
-growthFinishRun(runPrefix);
+growthFinishRun(runPrefix,inferenceLog);
 
 disp('**************************** options_forecast.m ***********************************');
 disp(separator);
@@ -1020,36 +1001,39 @@ disp(separator);
 % A completed run has resolved all requested datasets.
 fprintf('\nRequested bootstrap datasets: %d\n', requestedBootstrap);
 fprintf('Accepted bootstrap datasets: %d\n', acceptedBootstrap);
-fprintf('Unresolved bootstrap datasets: %d\n\n', requestedBootstrap - acceptedBootstrap);
+fprintf('Bootstrap datasets not attempted: %d\n', requestedBootstrap - attemptedBootstrap);
+fprintf('Unresolved bootstrap datasets: %d\n\n', attemptedBootstrap - acceptedBootstrap);
 
-% Forecast scores of the model next to the flat baseline, one line per horizon.
-if getperformance && isempty(summaryByHorizon)==0
-
+% The saved summaries include each method's full set of scored windows.
+% For the console comparison, match the same windows as the step WIS ratio.
+if getperformance && ~isempty(summaryByHorizon)
     summaryModel=summaryByHorizon(summaryByHorizon(:,1)==1,:);
-    summaryBase=summaryByHorizon(summaryByHorizon(:,1)==0,:);
-
-    if isempty(summaryModel)==0
-
-        nWindowsScored=max(summaryModel(:,3));
-
-        fprintf('Forecast scores by horizon, %d window(s). WIS relative to the flat baseline: below 1 = better.\n',nWindowsScored);
-        fprintf('  %7s %12s %12s %14s %14s %16s\n','horizon','WIS (model)','WIS (base)','relative WIS','relative WIS','coverage 95% PI');
-        fprintf('  %7s %12s %12s %14s %14s %16s\n','','at step h','at step h','at step h','steps 1 to h','at step h (%)');
-
+    if ~isempty(summaryModel)
+        fprintf('Forecast scores by horizon. Step WIS means use paired windows. Relative WIS below 1 favors the model.\n');
+        fprintf('  %7s %7s %12s %12s %14s %14s %16s\n','horizon','pairs','WIS (model)','WIS (base)','relative WIS','relative WIS','coverage 95% PI');
+        fprintf('  %7s %7s %12s %12s %14s %14s %16s\n','','step h','at step h','at step h','at step h','steps 1 to h','model step h (%)');
+        nPairs=zeros(size(summaryModel,1),1);
         for krow=1:size(summaryModel,1)
-            baseStep=summaryBase(summaryBase(:,2)==summaryModel(krow,2),11);
-            if isempty(baseStep)
-                baseStep=NaN;
+            lead=summaryModel(krow,2);
+            rows=scoresByHorizon(:,3)==lead & isfinite(scoresByHorizon(:,12));
+            modelStep=scoresByHorizon(rows & scoresByHorizon(:,2)==1,[1 12]);
+            baseStep=scoresByHorizon(rows & scoresByHorizon(:,2)==0,[1 12]);
+            [~,im,ib]=intersect(modelStep(:,1),baseStep(:,1));
+            nPairs(krow)=numel(im);
+            modelMean=NaN;
+            baseMean=NaN;
+            if nPairs(krow)>0
+                modelMean=mean(modelStep(im,2));
+                baseMean=mean(baseStep(ib,2));
             end
-            fprintf('  %7d %12.2f %12.2f %14.2f %14.2f %16.1f\n',summaryModel(krow,2),summaryModel(krow,11),baseStep(1),summaryModel(krow,12),summaryModel(krow,7),summaryModel(krow,13));
+            fprintf('  %7d %7d %12.6g %12.6g %14.2f %14.2f %16.1f\n', ...
+                lead,nPairs(krow),modelMean,baseMean,summaryModel(krow,12),summaryModel(krow,7),summaryModel(krow,13));
         end
-
-        if nWindowsScored<10
-            fprintf('  Only %d window(s): rolling windows overlap, so a difference between the model and the baseline is weak evidence at this number.\n',nWindowsScored);
+        if ~any(nPairs)
+            fprintf('  No paired WIS scores. Individual scores remain in the summary when available.\n');
+        elseif any(nPairs<10)
+            fprintf('  Some steps have fewer than 10 paired windows. Overlapping windows provide limited evidence of a difference.\n');
         end
-
         fprintf('\n');
-
     end
-
 end

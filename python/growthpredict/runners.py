@@ -10,6 +10,9 @@ per window (``Forecast-growthModel-*.mat``, written with ``scipy.io.savemat``),
 MAT files with the rolling summaries, and the CSV files
 ``parameters-``, ``MCSES-``, ``SCIS-``, ``diagnostics-``, ``AICcs-``,
 ``performance-calibration-`` and ``performance-forecasting-rollingwindow``.
+``inference-status.csv`` records statistical eligibility at each window start.
+Skipped model forecasts and trajectories are NaN, including the last-window
+return value. Baseline scores remain available when outcomes are observed.
 """
 
 from __future__ import annotations
@@ -22,7 +25,9 @@ from . import io as gpio
 from .aicc import getAICc, growthAICcCountAdjustment
 from .errors import GrowthPredictError, warn
 from .fitting import fit_model, initialParams
+from .inference import growthInferenceValidity, write_inference_status
 from .metrics import (
+    ALPHAQUANTILES,
     boundHitFractions,
     computeforecastperformance,
     computeQuantiles,
@@ -314,6 +319,7 @@ def _run(
     requestedBootstrap = M * len(windows)
     acceptedBootstrap = 0
     status_rows = []
+    inference_rows = []
 
     fit_model1 = np.zeros((0, 0))
     forecast_model1 = np.zeros((0, 0))
@@ -332,6 +338,40 @@ def _run(
         # calibration and future data
         data_all = data[i - 1 :, 1].copy()
         timevect_all = DT * data[i - 1 :, 0]
+
+        # Screen the actual observations before a zero first point can be
+        # replaced by the integration seed. Full bounds may free the state.
+        conditioned = use_default_initial
+        if fixI0 == 1 and not use_default_initial:
+            if np.size(fitopts["LB"]) != 7 or np.size(fitopts["UB"]) != 7:
+                raise GrowthPredictError("GrowthPredict:fit_model:SuppliedBounds",
+                                         "Expected seven entries per bound.")
+            conditioned = bool(np.ravel(fitopts["LB"])[4] == np.ravel(fitopts["UB"])[4] == datac[0])
+        info = growthInferenceValidity(datac, conditioned, flag1, method1, dist1)
+        # Both accepted and skipped MAT files must pass the same run identity
+        # checks. Use the original calibration, targets and dates on a skip.
+        datalatest = data[i - 1 :, 0:2]
+        metadata = dict(
+            run_id=os.path.basename(output_dir), cadfilename1=cadfilename1, caddisease=caddisease,
+            datatype=datatype, method1=method1, dist1=dist1, numstartpoints=numstartpoints,
+            numstartpoints_boot=numstartpoints_boot, M=M, flag1=flag1, model_name1=model_name1, fixI0=fixI0,
+            getperformance=int(getperformance), forecastingperiod=forecastingperiod, windowsize1=windowsize1,
+            tstart1=tstart1, tend1=tend1, i=i, DT=DT, data=data, datalatest=datalatest,
+            data_all=_col(data_all), timevect1=_col(timevect1), timevect_all=_col(timevect_all),
+            startDiagnosticNames=",".join(gpio.START_DIAGNOSTIC_COLUMNS),
+        )
+
+        def unavailable(info, fit=None, aicc=None, bootstrap=None):
+            inference_rows.append((i, info))
+            if bootstrap is None:
+                status_rows.append([i, np.nan if fit is None else fit.flagg,
+                                    int(info.conditionOnFirst), 0, 0, 0, 0])
+            return _record_unavailable(names.window_mat(i, tend1), metadata, info, acc, baselineWindow,
+                                       fit, aicc, bootstrap)
+
+        if not info.fitEligible:
+            fit_model1, forecast_model1 = unavailable(info)
+            continue
 
         # first data point cannot be zero
         if use_default_initial and datac[0] == 0:
@@ -362,7 +402,13 @@ def _run(
             raise GrowthPredictError("GrowthPredict:ObservedFitFailed",
                                      f"Window {i}: observed fit did not converge. No inference issued. See {path}")
         conditioned = bool(fitDiagnostics_model1d.conditionOnFirst)
-        numparams = fitDiagnostics_model1d.nFree + int(method1 == 0)
+        info = growthInferenceValidity(data[t_window, 1], conditioned, flag1, method1, dist1, P_model1d, fval)
+        if info.nearZeroShape:
+            warn("GrowthPredict:NearZeroShape",
+                 f"Window {i}: Richards shape is close to zero. Inspect parameter identifiability.")
+        if not info.fitEligible:
+            fit_model1, forecast_model1 = unavailable(info, fit_d)
+            continue
         # getAICc raises GrowthPredict:getAICc:tooFewData when the window has fewer
         # than k + 2 informative observations. One rule for both runners (before
         # v1.2.0 they compared numparams with the window length, with > in one
@@ -376,7 +422,10 @@ def _run(
             method1, dist1, flag1, conditioned, fval, data1.shape[0], fvalAdjustAICc, fitDiagnostics_model1d.nFree
         )
 
-        acc["AICcs"].append([i, AICc, part1, part2, numparams])
+        aicc_row = [i, AICc, part1, part2, numparams]
+        if not info.bootstrapEligible:
+            fit_model1, forecast_model1 = unavailable(info, fit_d, aicc_row)
+            continue
 
         poissonFallback = False  # set when dist1=2 is requested but the data are not over-dispersed
 
@@ -416,6 +465,11 @@ def _run(
                     "than free curve parameters. Increase the calibration period.",
                 )
             var1 = np.sum((fitcurve_model1d - datac) ** 2) / residual_df
+            if not np.isfinite(var1) or var1 <= 0:
+                info.status = "INVALID_RESIDUAL_VARIANCE"
+                info.bootstrapEligible = info.forecastEligible = False
+                fit_model1, forecast_model1 = unavailable(info, fit_d, aicc_row)
+                continue
             factor1 = float(np.sqrt(var1))
 
         elif method1 == 1:
@@ -562,7 +616,14 @@ def _run(
                                      f"No intervals issued. See {path}")
         status_rows.append([i, exitflag_model1d, int(conditioned), M, accepted, retried, M-accepted])
 
-        datalatest = data[i - 1 :, 0:2]
+        info = growthInferenceValidity(data[t_window, 1], conditioned, flag1, method1, dist1, P_model1d,
+                                       fval, f_model1_sims)
+        if not info.bootstrapEligible:
+            fit_model1, forecast_model1 = unavailable(
+                info, fit_d, aicc_row, dict(bootstrap_status, f_model1_sims=f_model1_sims))
+            continue
+        inference_rows.append((i, info))
+        acc["AICcs"].append(aicc_row)
 
         # <==================================================================================================>
         # <========== Get forecast performance metrics for the model =======================================>
@@ -751,17 +812,9 @@ def _run(
         summary = {key: _stack(val) for key, val in acc.items()}
 
         window = dict(
-            # settings
-            run_id=os.path.basename(output_dir), **bootstrap_status,
-            startDiagnosticNames=",".join(gpio.START_DIAGNOSTIC_COLUMNS),
-            cadfilename1=cadfilename1, caddisease=caddisease, datatype=datatype, method1=method1, dist1=dist1,
-            dist1_boot=dist1_boot, poissonFallback=poissonFallback, numstartpoints=numstartpoints,
-            numstartpoints_boot=numstartpoints_boot, M=M, flag1=flag1, model_name1=model_name1, fixI0=fixI0,
-            getperformance=int(getperformance), forecastingperiod=forecastingperiod, windowsize1=windowsize1,
-            tstart1=tstart1, tend1=tend1, i=i, DT=DT, d=d, factor1=factor1,
-            # data
-            data=data, datac=_col(datac), data1=data1, data_all=_col(data_all), datalatest=datalatest,
-            timevect1=_col(timevect1), timevect2=_col(timevect2), timevect_all=_col(timevect_all),
+            **metadata, **bootstrap_status, inferenceEligible=True, inferenceStatus=info.status,
+            inferenceDiagnostics=info, dist1_boot=dist1_boot, poissonFallback=poissonFallback,
+            d=d, factor1=factor1, datac=_col(datac), data1=data1, timevect2=_col(timevect2),
             # fit to the observed data
             params0=params0, P_model1d=P_model1d, fitcurve_model1d=_col(fitcurve_model1d), fval=fval,
             exitflag_model1d=exitflag_model1d, fitDiagnostics_model1d=fitDiagnostics_model1d,
@@ -837,11 +890,15 @@ def _run(
     # <============================== Save the CSV files of the rolling window analysis ====================>
     # <=====================================================================================================>
 
-    summary["M_bootstrap"] = M
-    summary["B2_resamples"] = MCSE_RESAMPLES
+    # Actual draws and interval resamples per origin. A skipped fit uses neither.
+    summary["M_bootstrap"] = np.asarray(status_rows)[:, 3:4]
+    summary["B2_resamples"] = np.asarray([
+        [MCSE_RESAMPLES if diag.bootstrapEligible else 0] for _, diag in inference_rows
+    ])
     gpio.write_rolling_tables(names, tstart1, tend1, method1, summary)
 
     gpio.write_diagnostics_table(names, tstart1, tend1, summary)
+    write_inference_status(os.path.join(output_dir, "inference-status.csv"), inference_rows)
     gpio.writetable(names.rolling_csv("bootstrap-status-rollingwindow", tstart1, tend1),
                     np.asarray(status_rows), ["time", "observed_exitflag", "condition_on_first",
                                               "requested", "accepted", "retried", "unresolved"])
@@ -864,10 +921,15 @@ def _run(
         # Print counts only; they do not change fitting or retained results.
         print("\nRequested bootstrap datasets: %d" % requestedBootstrap)
         print("Accepted bootstrap datasets: %d" % acceptedBootstrap)
-        print("Unresolved bootstrap datasets: %d\n" % (requestedBootstrap - acceptedBootstrap))
+        attempted = sum(row[3] for row in status_rows)
+        print("Bootstrap datasets not attempted: %d" % (requestedBootstrap - attempted))
+        print("Unresolved bootstrap datasets: %d" % (attempted - acceptedBootstrap))
+        omitted = sum(not diag.forecastEligible for _, diag in inference_rows)
+        print("Windows without bootstrap inference: %d/%d (%.1f%%)\n"
+              % (omitted, len(windows), 100 * omitted / len(windows)))
 
         if forecast_mode and getperformance and summaryByHorizon.shape[0] > 0:
-            print_summary_by_horizon(summaryByHorizon)
+            print_summary_by_horizon(summaryByHorizon, scoresByHorizon)
 
     gpio.finish_run(output_dir, verbose)
     return AICcs, (forecast_model1 if forecast_mode else fit_model1), scoresByHorizon, summaryByHorizon
@@ -876,6 +938,68 @@ def _run(
 # <============================================================================>
 # <================================ Helpers ===================================>
 # <============================================================================>
+
+
+def _record_unavailable(path, metadata, info, acc, baseline_window, fit, aicc, bootstrap):
+    """Reserve this origin in every output. Do not reuse the previous fit."""
+    i = metadata["i"]
+    w, h, M = metadata["windowsize1"], metadata["forecastingperiod"], metadata["M"]
+    warn("GrowthPredict:InferenceUnavailable",
+         f"Window {i}: {info.status}. No model intervals or forecast issued.")
+    raw = metadata["datalatest"]
+    cal = raw[:w, :2]
+    times = np.r_[cal[:, 0], cal[-1, 0] + np.arange(1, h + 1)] * metadata["DT"]
+    fit_curve = np.full((w, M), np.nan)
+    forecast = np.full((w + h, M), np.nan)
+    point = np.full((w + h, 1), np.nan)
+    quantiles = np.full((w + h, len(ALPHAQUANTILES)), np.nan)
+    if aicc is None:
+        aicc = [i, np.nan, np.nan, np.nan, np.nan]
+    acc["AICcs"].append(aicc)
+    acc["quantilescs"].append(quantiles[:w])
+    acc["quantilesfs"].append(quantiles[w:])
+    for key in ("RMSECSS", "MSECSS", "MAECSS", "PICSS", "MISCSS", "WISCSS"):
+        acc[key].append(np.nan)
+    if h:
+        for key in ("RMSEFSS", "MSEFSS", "MAEFSS", "PIFSS", "MISFSS", "WISFSS"):
+            acc[key].append(np.nan)
+        # Only the baseline is issued. Keep its scores and the model/lead
+        # identifiers, explicitly masking even coverage on every model row.
+        scores, _ = forecastScoresByHorizon(cal, raw, point, point, h, baseline_window)
+        scores[scores[:, 0] == 1, 2:] = np.nan
+        acc["scoresByHorizon"].append(np.column_stack([np.full(len(scores), i), scores]))
+
+    if bootstrap is None:
+        bootstrap = dict(bootExitflag=np.full((M, 2), np.nan), bootAccepted=np.zeros((M, 1), bool),
+                         bootFval=np.full((M, 2), np.nan), bootAttempts=np.zeros((M, 2)),
+                         f_model1_sims=np.empty((w, 0)), effectiveConditionOnFirst=info.conditionOnFirst)
+    record = dict(
+        **metadata, **bootstrap, inferenceEligible=False, inferenceStatus=info.status, inferenceDiagnostics=info,
+        datac=_col(cal[:, 1]), data1=cal, timevect2=_col(times), nEff=info.nInformative,
+        AICc=aicc[1], part1=aicc[2], part2=aicc[3], numparams=aicc[4],
+        fit_model1=fit_curve, forecast_model1=forecast, forecast_model12=np.full((w + h, 20 * M), np.nan),
+        point_model1=point, quantilesc=quantiles[:w], quantilesf=quantiles[w:],
+        Phatss_model1=np.full((M, 7), np.nan), P_model1d=np.full(7, np.nan),
+        exitflag_model1d=np.nan, fval=np.nan,
+    )
+    if fit is not None:
+        record.update(exitflag_model1d=fit.flagg, fval=fit.fval, fitDiagnostics_model1d=fit.fitDiagnostics)
+        if info.fitEligible:
+            record.update(P_model1d=fit.P, fitcurve_model1d=_col(fit.fitcurve))
+    for label, value in zip(_PARAMLABELS, record["P_model1d"]):
+        key = "param_" + label
+        record[key] = np.array([value, np.nan, np.nan])
+        acc[key + "s"].append(record[key])
+    for key in ("MCSES", "MCSE_LBs", "MCSE_UBs", "MCSE_SCIs", "SCIs",
+                "param_bootmedians", "estimOutsideCIs", "fracLBs", "fracUBs", "bestFitOnBounds"):
+        acc[key].append(np.full(7, np.nan))
+    acc["startAgreements"].append(np.nan if fit is None else fit.fitDiagnostics.startAgreement)
+    acc["startDiagnostics"].append([
+        np.nan if fit is None else fit.fitDiagnostics[key] for key in gpio.START_DIAGNOSTIC_COLUMNS
+    ])
+    record.update({key: _stack(val) for key, val in acc.items()})
+    gpio.save_mat(path, record)
+    return fit_curve, forecast
 
 
 def _index(value):
@@ -919,26 +1043,31 @@ def _stack(rows):
     return np.vstack(rows)  # blocks of quantiles
 
 
-def print_summary_by_horizon(summaryByHorizon):
-    """Forecast scores of the model next to the flat baseline, one line per horizon."""
+def print_summary_by_horizon(summaryByHorizon, scoresByHorizon):
+    """Match the step WIS ratio's windows without changing the individual summaries."""
     model = summaryByHorizon[summaryByHorizon[:, 0] == 1]
-    base = summaryByHorizon[summaryByHorizon[:, 0] == 0]
     if model.shape[0] == 0:
         return
-    nWindows = int(np.nanmax(model[:, 2]))
-    print("Forecast scores by horizon, %d window(s). WIS relative to the flat baseline: below 1 = better." % nWindows)
-    print("  %7s %12s %12s %14s %14s %16s" % (
-        "horizon", "WIS (model)", "WIS (base)", "relative WIS", "relative WIS", "coverage 95% PI"))
-    print("  %7s %12s %12s %14s %14s %16s" % ("", "at step h", "at step h", "at step h", "steps 1 to h", "at step h (%)"))
+    print("Forecast scores by horizon. Step WIS means use paired windows. Relative WIS below 1 favors the model.")
+    print("  %7s %7s %12s %12s %14s %14s %16s" % (
+        "horizon", "pairs", "WIS (model)", "WIS (base)", "relative WIS", "relative WIS", "coverage 95% PI"))
+    print("  %7s %7s %12s %12s %14s %14s %16s" % (
+        "", "step h", "at step h", "at step h", "at step h", "steps 1 to h", "model step h (%)"))
+    counts = []
     for row in model:
-        b = base[base[:, 1] == row[1]]
-        baseStep = b[0, 10] if b.shape[0] else np.nan
-        print("  %7d %12.2f %12.2f %14.2f %14.2f %16.1f" % (row[1], row[10], baseStep, row[11], row[6], row[12]))
-    if nWindows < 10:
-        print(
-            "  Only %d window(s): rolling windows overlap, so a difference between the model and the "
-            "baseline is weak evidence at this number." % nWindows
-        )
+        rows = (scoresByHorizon[:, 2] == row[1]) & np.isfinite(scoresByHorizon[:, 11])
+        model_step = scoresByHorizon[rows & (scoresByHorizon[:, 1] == 1)]
+        base_step = scoresByHorizon[rows & (scoresByHorizon[:, 1] == 0)]
+        _, im, ib = np.intersect1d(model_step[:, 0], base_step[:, 0], return_indices=True)
+        counts.append(im.size)
+        model_mean = np.mean(model_step[im, 11]) if im.size else np.nan
+        base_mean = np.mean(base_step[ib, 11]) if ib.size else np.nan
+        print("  %7d %7d %12.6g %12.6g %14.2f %14.2f %16.1f" % (
+            row[1], im.size, model_mean, base_mean, row[11], row[6], row[12]))
+    if not any(counts):
+        print("  No paired WIS scores. Individual scores remain in the summary when available.")
+    elif min(counts) < 10:
+        print("  Some steps have fewer than 10 paired windows. Overlapping windows provide limited evidence of a difference.")
     print("")
 
 

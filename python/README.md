@@ -217,7 +217,7 @@ A runner or plotting function called with a first window beyond the last possibl
 
 ## Tests and validation
 
-See [v1.2.6 validation](../docs/validation/v1.2.6.md) for the release checks and native MATLAB command.
+Version 1.2.7 records [statistical eligibility](../README.md#statistical-eligibility) in each run's `inference-status.csv` and window MAT files. The output retains skipped window indices and dates. Model scores are missing for those origins and the baseline remains available. Check `forecastEligible` and `aiccEligible` separately. Run `python -m pytest -q tests/test_inference_validity.py` for the focused checks. The native MATLAB validator is `validateGrowthPredict127()`.
 
 From the `python` folder:
 

@@ -83,7 +83,9 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None, nFree=None):
         points (``nEff <= k + 1``) the small-sample term is not defined and a
         ``GrowthPredictError`` (``GrowthPredict:getAICc:tooFewData``) is
         raised, as in ``getAICc`` of QuantDiffForecast. Before v1.2.0 the
-        function returned ``inf`` with a warning.
+        function returned ``inf`` with a warning. With zero Gaussian SSE
+        the variance estimate collapses: AICc and part1 are NaN. Rank only
+        finite scores and report no selection if all candidates are invalid.
     """
     if fvalAdjust is None or np.size(fvalAdjust) == 0:
         fvalAdjust = 0
@@ -106,8 +108,15 @@ def getAICc(method1, dist1, flag1, fixI0, fval, n, fvalAdjust=None, nFree=None):
     part2 = 2 * numparams + (2 * numparams * (numparams + 1)) / (nEff - numparams - 1)
 
     if method1 == 0:
-        with np.errstate(all="ignore"):
-            part1 = float(nEff * np.log(np.float64(fval) / nEff) + nEff * np.log(2 * np.pi) + nEff)
+        if fval == 0:
+            warn("GrowthPredict:DegenerateAICc", "Zero residual variance. Gaussian AICc is undefined.")
+            return np.nan, np.nan, part2, numparams, nEff
+        if not np.isfinite(fval) or fval < 0:
+            raise GrowthPredictError("GrowthPredict:InvalidSSE", "SSE must be finite and nonnegative.")
+        # Keep the ordinary calculation and avoid underflow at very small scales.
+        mean_sse = float(fval) / nEff
+        log_mse = np.log(mean_sse) if mean_sse > 0 else np.log(fval) - np.log(nEff)
+        part1 = float(nEff * log_mse + nEff * np.log(2 * np.pi) + nEff)
     else:
         part1 = 2 * (fval + fvalAdjust)
 

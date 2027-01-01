@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.6.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.7.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -261,6 +261,7 @@ In rolling summaries, `time` is the one-based window-start row. In trajectory fi
 | Output in the saved run directory | What to read |
 | --- | --- |
 | `bootstrap-status-rollingwindow-*.csv` | Requested, accepted, retried and unresolved bootstrap fits by window. |
+| `inference-status.csv` | One row per window, including any skipped fits. See [statistical eligibility](#statistical-eligibility). |
 | `parameters-rollingwindow-*.csv` | The columns labeled `estimate` contain the **fit to the observed data**. `LB` and `UB` are bootstrap percentile limits. The exported label `K0` denotes $K$. |
 | `diagnostics-rollingwindow-*.csv` | Each window's [optimizer diagnostics](#optimizer-diagnostics) and each parameter's bootstrap median, lower- and upper-bound hit fractions, flag for an estimate outside its interval, and flag for a best fit on a bound. |
 | `AICcs-rollingwindow-*.csv` | AICc, its likelihood and penalty components, and the parameter count. See [Interpreting AICc exports](#interpreting-aicc-exports). |
@@ -297,6 +298,23 @@ If a better finite point beats the best successful fit by more than the toleranc
 The diagnostics CSV retains its first 37 columns and appends `nAttempted`, `nConverged`, `nNearOptimal`, `convergenceRate`, `nearOptimalRate`, `agreementTolerance`, `attempts` and `inferiorAttempts`. The last two count search batches and batches rejected for an inferior result. Bootstrap retries are tracked separately.
 
 In each window MAT file, `fitDiagnostics_model1d.startTrace` records each start across batches of the selected search, including failures. Read the column names from `startTraceColumns`. The fields `startObjectives` and `startExitflags` describe the last batch, and `rescalePass` records any refinement.
+
+### Statistical eligibility
+
+Both languages check the original incidence before replacing a fixed initial zero with the integration seed. When the first observation fixes the initial condition it is excluded from this check. Full custom bounds that free the initial state can make the first observation informative. The status file uses the original one-based start row (`time`). Each window MAT file also includes `inferenceEligible`, `inferenceStatus` and `inferenceDiagnostics`.
+
+| Status | Interpretation and action |
+| --- | --- |
+| `OK` | The checks allow inference. Review parameter bounds and optimizer diagnostics as usual. |
+| `NO_POSITIVE_INCIDENCE` | Every informative observation equals zero. Skip fitting. Constant positive observations still qualify. |
+| `DEGENERATE_SHAPE` | Either Richards model has fitted shape exactly zero. The growth equation vanishes. Withhold the fit, AICc and forecast. A nonzero shape of magnitude at most `sqrt(eps)` triggers `nearZeroShape` and a warning only. |
+| `ZERO_RESIDUAL_VARIANCE` | An exact least-squares fit has undefined Gaussian AICc. Withhold Gaussian bootstrap inference. Count noise can still support a forecast. |
+| `INVALID_RESIDUAL_VARIANCE` | The computed Gaussian bootstrap variance is nonpositive or nonfinite. Withhold bootstrap inference. |
+| `IDENTICAL_BOOTSTRAP` | All simulated calibration datasets were identical across multiple replicates. Keep eligible observed estimates and AICc. Withhold the bootstrap intervals and forecast. |
+
+Check the individual eligibility columns before using an estimate, AICc or forecast. `nUniqueBootstrap` counts distinct simulated datasets. One requested replicate is allowed for workflow checks and cannot establish uncertainty. The bootstrap status table records zero requests for a window skipped before simulation. A model's issued point forecast comes from the predictive draws, so the point, intervals, derived quantities and scores are missing when the ensemble is withheld. A skipped final window returns a correctly sized `NaN` matrix. Independent baseline scores remain available. Report the frequency of omissions and compare models on matched, scored origins. Filter AICc candidates to eligible finite values. If none remain, leave the selection empty.
+
+For a direct regression check from the MATLAB code directory, run `addpath('tests')` and `testInferenceValidity127`. The test uses temporary files and includes Canadian mpox rows 35–46, followed by observations 18, 0, 2 and 0. No model forecast is issued for that window.
 
 ### Interpreting AICc exports
 
@@ -370,10 +388,10 @@ Scripts from earlier analyses that the runners and tests do not use are in the c
 Run the full native validation in a fresh MATLAB session from the code folder. The public runners close figures. The integration check uses a temporary copy of the example data.
 
 ```matlab
-report = validateGrowthPredict126();
+report = validateGrowthPredict127();
 ```
 
-The command runs eleven function-based suites (73 tests), fifteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous commands `validateGrowthPredict124()` and `validateGrowthPredict125()` forward to the current validator. See the [v1.2.6 validation notes](docs/validation/v1.2.6.md), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
+The command runs eleven function-based suites (73 tests), sixteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous commands `validateGrowthPredict124()`, `validateGrowthPredict125()` and `validateGrowthPredict126()` forward to the current validator. See the [statistical eligibility checks](#statistical-eligibility), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
 
 ## Citation and license
 

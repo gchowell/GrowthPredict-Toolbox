@@ -4,6 +4,14 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.7 (2027-01-01)
+
+Both MATLAB and Python now check statistical eligibility separately from optimizer convergence. Each run writes `inference-status.csv` and keeps every original window index. If all observations used in the fit are zero, the runners skip that window before fitting. An exact zero shape in either Richards model also excludes the fit. Small nonzero shapes trigger a diagnostic warning.
+
+Gaussian AICc is undefined at zero SSE. The runners withhold Gaussian intervals and skip the Gaussian bootstrap in that case. Least-squares fits with count noise may still generate predictions. If multiple bootstrap datasets are identical across all replicates, the output retains eligible observed estimates and withholds empirical intervals and forecasts. Skipped model scores are missing. The independent baseline remains available. Unresolved numerical failures still stop the run.
+
+**Rerun** earlier analyses with flat tails, zero Gaussian variance, a Richards shape of zero or a single distinct dataset across multiple refits. Previous archives lack these flags. Use `validateGrowthPredict127()` for native MATLAB validation and `python -m pytest -q` in the Python directory.
+
 ## v1.2.6 (2026-12-31)
 
 MATLAB and Python now reject a custom range for any parameter unused by the selected growth model or fitting method. Both fitters raise `GrowthPredict:fit_model:InactiveBounds` before optimization and list the parameters that require equal lower and upper bounds. Defaults, valid custom bounds and the option to estimate the initial state are unchanged.

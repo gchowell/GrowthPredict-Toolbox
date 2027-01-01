@@ -1,4 +1,4 @@
-function [prefix,mirror,plotFields] = growthSelectRun(request,data,settings)
+function [prefix,mirror,plotFields,skipped] = growthSelectRun(request,data,settings)
 % Select one complete archive, then verify *all* requested window identities
 % before a plot can write anything. A supplied path selects an exact replay.
 root = 'output';
@@ -57,6 +57,7 @@ else
         plotFields = [plotFields {'MAEFS_model1','MSEFS_model1','PIFS_model1','WISFS_model1'}];
     end
 end
+skipped = false(1,settings.tend1-settings.tstart1+1);
 for i=settings.tstart1:settings.tend1
     file = fullfile(prefix,sprintf(['Forecast-growthModel-%s-flag1-%g-fixI0-%g-method-%g-dist-%g' ...
         '-tstart-%g-tend-%g-calibrationperiod-%g-forecastingperiod-%g.mat'], ...
@@ -65,7 +66,21 @@ for i=settings.tstart1:settings.tend1
     if ~isfile(file)
         error('GrowthPredict:RunMismatch','Missing window %d. Run the analysis first.',i);
     end
-    if nargout>=3 && ~all(ismember(plotFields,who('-file',file)))
+    % Older runs predate the eligibility flag. Keep every metadata check
+    % below, even for windows with no publishable trajectories.
+    present = who('-file',file);
+    needed = plotFields;
+    if ismember('inferenceEligible',present)
+        V = load(file,'inferenceEligible');
+        if ~isscalar(V.inferenceEligible) || ~any(V.inferenceEligible==[0 1])
+            error('GrowthPredict:RunMismatch','Invalid eligibility flag in window %d.',i);
+        end
+        if ~V.inferenceEligible
+            skipped(i-settings.tstart1+1) = true;
+            needed = {'timevect2','data_all','inferenceStatus'};
+        end
+    end
+    if nargout>=3 && ~all(ismember(needed,present))
         error('GrowthPredict:RunMismatch','Incomplete plot data in window %d.',i);
     end
     fields = {'tstart1','tend1','windowsize1','forecastingperiod','flag1','fixI0','method1','dist1','numstartpoints','M','getperformance'};

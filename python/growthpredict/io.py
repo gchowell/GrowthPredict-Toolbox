@@ -228,8 +228,8 @@ def write_rolling_tables(names, tstart1, tend1, method1, s):
             header.append(label + suffix)
         cols.append(s["MCSES"][:, [j]])
         header.append(label + "_SE_bootmean")
-    cols.append(np.full((nwin, 1), float(s.get("M_bootstrap", np.nan))))
-    cols.append(np.full((nwin, 1), float(s.get("B2_resamples", np.nan))))
+    cols.append(np.full((nwin, 1), s.get("M_bootstrap", np.nan), dtype=float))
+    cols.append(np.full((nwin, 1), s.get("B2_resamples", np.nan), dtype=float))
     header += ["M_bootstrap", "B2_resamples"]
     writetable(names.rolling_csv("MCSES-rollingwindow", tstart1, tend1), np.hstack(cols), header)
 

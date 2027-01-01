@@ -10,7 +10,7 @@ prefix = [fullfile(root,run.id) filesep];
 if ~ok || ~isempty(msg)
     error('GrowthPredict:RunFolder','Could not reserve %s. %s',prefix,msg);
 end
-run.version = '1.2.6';
+run.version = '1.2.7';
 run.settings = growthRunSettings(mode,name,disease,datatype,flag,fixed,method,dist,first,last,width,horizon,B,starts,score);
 run.input = data;  % Snapshot after differencing cumulative inputs.
 run.fitopts = fitopts;

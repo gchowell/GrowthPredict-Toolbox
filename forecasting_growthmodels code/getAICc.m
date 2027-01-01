@@ -66,7 +66,23 @@ switch method1
 
     case 0
 
-        part1=nEff*log(fval/nEff) + nEff*log(2*pi) + nEff;
+        % An exact fit has no positive Gaussian variance estimate.
+        % Keep the parameter count and penalty available for diagnostics.
+        if fval==0
+            warning('GrowthPredict:DegenerateAICc','Zero residual variance. Gaussian AICc is undefined.');
+            part1=NaN;
+            AICc=NaN;
+            return
+        end
+        if ~isscalar(fval) || ~isfinite(fval) || fval<0
+            error('GrowthPredict:InvalidSSE','SSE must be finite and nonnegative.');
+        end
+        if fval/nEff>0
+            logMSE=log(fval/nEff);
+        else
+            logMSE=log(fval)-log(nEff); % division underflow for a positive SSE
+        end
+        part1=nEff*logMSE + nEff*log(2*pi) + nEff;
 
     otherwise
 

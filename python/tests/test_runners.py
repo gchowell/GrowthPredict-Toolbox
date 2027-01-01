@@ -77,7 +77,7 @@ def test_quick_start_returns_and_files(quick):
         "performance-forecasting-byHorizon-%s-%s" % (QUICK, tail),
         "performance-forecasting-summary-%s-%s" % (QUICK, tail),
     ]
-    expected.extend(["runs", "bootstrap-status-rollingwindow-%s-%s" % (QUICK, tail)])
+    expected.extend(["runs", "inference-status.csv", "bootstrap-status-rollingwindow-%s-%s" % (QUICK, tail)])
     assert sorted(os.listdir(out)) == sorted(expected)
 
 
@@ -760,7 +760,16 @@ def test_panel_of_forecasts_with_many_windows(tmp_path, nwin, grid, options, win
     for k, ax in enumerate(panels):
         # panel k shows the window that starts at row k + 1: its x-axis runs over calibration and forecast times
         np.testing.assert_allclose(ax.get_xlim(), [data[k, 0], data[k + windowsize1 + 3, 0]])
-        assert len(ax.collections) == 2 and len(ax.get_lines()) >= 5  # trajectories, fits, limits, data, window end
+        if np.all(data[k + 1:k + windowsize1, 1] == 0):
+            # The first cholera origins have no cases after conditioning.
+            # They retain dates, observed values and the origin, without a model band.
+            assert np.isnan(AICcs[k, 1])
+            assert [item.get_text() for item in ax.texts] == [f"Window {k + 1} skipped"]
+            assert not ax.collections and len(ax.get_lines()) == 2
+            np.testing.assert_array_equal(ax.get_lines()[0].get_ydata(), data[k:k + windowsize1 + 4, 1])
+            np.testing.assert_array_equal(ax.get_lines()[1].get_xdata(), [data[k + windowsize1 - 1, 0]] * 2)
+        else:
+            assert len(ax.collections) == 2 and len(ax.get_lines()) >= 5  # trajectories, fits, limits, data, window end
     assert [ax.get_xlabel() for ax in panels] == [""] * (nwin - grid[1]) + ["Time"] * grid[1]  # bottom row only
     assert panels[0].get_ylabel() == "%s %s" % (opts.caddisease, opts.datatype)
 

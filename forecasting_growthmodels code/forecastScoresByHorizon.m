@@ -72,9 +72,13 @@ else
     yc = datalatest(1:tf2,2);  % older length-only inputs
 end
 
-% growth model
-[~,~,~,~,~,~,MSEFS,MAEFS,PIFS] = computeforecastperformance(data1,datalatest,curvesforecasts1,curvesforecasts2,h);
-[~,WISFS,~,issued,wisStep] = computeWIS(data1,datalatest,curvesforecasts2,h);
+% Empty growth trajectories mean inference was withheld. Keep the baseline
+% and lead identifiers, with missing model scores (including coverage).
+withheld=isempty(curvesforecasts1) && isempty(curvesforecasts2);
+if ~withheld
+    [~,~,~,~,~,~,MSEFS,MAEFS,PIFS] = computeforecastperformance(data1,datalatest,curvesforecasts1,curvesforecasts2,h);
+    [~,WISFS,~,issued,wisStep] = computeWIS(data1,datalatest,curvesforecasts2,h);
+end
 
 % flat baseline
 baseline = baselineForecast(yc,h,baselineWindow);
@@ -109,8 +113,14 @@ end
 
 rows = tf2+(1:h);
 truth = growthForecastTruth(datalatest,tf2,h,data1);
-scores = [localBlock(0,MAEFS_base(:,2),MSEFS_base(:,2),PIFS_base(:,2),WISFS_base(:,2),WISFS_base(:,2),wisStepBase,truth,baseline.point,issuedBase); ...
-          localBlock(1,MAEFS(:,2),MSEFS(:,2),PIFS(:,2),WISFS(:,2),WISFS_base(:,2),wisStep,truth,median(curvesforecasts1(rows,:),2),issued)];
+scores=localBlock(0,MAEFS_base(:,2),MSEFS_base(:,2),PIFS_base(:,2),WISFS_base(:,2), ...
+    WISFS_base(:,2),wisStepBase,truth,baseline.point,issuedBase);
+if withheld
+    scores=[scores;ones(h,1) (1:h)' NaN(h,9)];
+else
+    scores=[scores;localBlock(1,MAEFS(:,2),MSEFS(:,2),PIFS(:,2),WISFS(:,2), ...
+        WISFS_base(:,2),wisStep,truth,median(curvesforecasts1(rows,:),2),issued)];
+end
 
 end
 

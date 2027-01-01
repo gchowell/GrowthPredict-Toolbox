@@ -385,7 +385,7 @@ def _summary_figure(data, tstart1, tend1, blocks, smoothed):
         ax.plot(x, block[:, 1], "b--")
         ax.plot(x, block[:, 2], "b--")
 
-        if smoothed:
+        if smoothed and np.isfinite(block[:, 0]).all():
             ax.plot(x, smooth(block[:, 0], 5), "k--", linewidth=3)
 
         ax.set_xlabel("Time")
@@ -463,6 +463,17 @@ class _Window:
 
     def __init__(self, W):
         self.raw = W
+        # Legacy archives have no eligibility flag. Never use stored estimates
+        # for a withheld window, even if diagnostic arrays are present.
+        self.eligible = bool(scalar(W.get("inferenceEligible", 1)))
+        if not self.eligible:
+            self.timevect2 = vector(W.timevect2)
+            self.data_all = vector(W.data_all)
+            self.M = int(scalar(W.M))
+            self.forecast_model1 = np.full((self.timevect2.size, self.M), np.nan)
+            self.fit_model1 = self.forecast_model1[:int(scalar(W.windowsize1))]
+            self.params = tuple(np.full(3, np.nan) for _ in range(4))
+            return
         self.Phatss_model1 = np.asarray(W.Phatss_model1, dtype=float)
         self.forecast_model12 = np.asarray(W.forecast_model12, dtype=float)
         self.forecast_model1 = np.asarray(W.forecast_model1, dtype=float)
@@ -496,6 +507,38 @@ def _load_window(s, i, required=True):
         print("Error: " + message)
         return None
     return _Window(gpio.load_mat(path))
+
+
+def _write_withheld(s, W, options_rt, forecast):
+    """Retain times and observed data, leaving withheld estimates missing."""
+    names, i = s.names, W.i
+    t = W.timevect2
+    y = np.full(t.size, np.nan)
+    n = min(t.size, W.data_all.size)
+    y[:n] = W.data_all[:n]
+    columns = ["time", "data", "median", "LB", "UB"]
+    if forecast:
+        columns += ["predictive_median", "model_median", "point_forecast", "point_score_uses_model_median"]
+        path = names.window_csv_tstart_last("Forecast", i)
+    else:
+        path = names.window_csv_tstart_first("Fit", i)
+    values = np.full((t.size, len(columns)), np.nan)
+    values[:, 0], values[:, 1] = t, y
+    gpio.writetable(path, values, columns)
+    seq = np.empty((0, 5))
+    _write_doubling(names, i, seq)
+    q = np.full((t.size, len(gpio.QUANT_NAMES_RANKED)), np.nan)
+    qpaths = ([names.window_csv_tstart_last("quantile-forecast", i),
+               names.window_csv_tstart_first("quantile", i)] if forecast else
+              [names.window_csv_tstart_first("quantile-fit", i)])
+    for path in qpaths:
+        gpio.writetable(path, q, gpio.QUANT_NAMES_RANKED)
+    if options_rt is not None:
+        path = (runio.rt_folder(s, options_rt, write=True) /
+                os.path.basename(names.window_csv_tstart_first("Rt", i)))
+        gpio.writetable(path, [[t[-1], np.nan, np.nan, np.nan, np.nan]],
+                        ["time", "Rt median", "Rt 95%CI LB", "Rt 95% CI UB", "GI coverage"])
+    return np.full(3, np.nan), seq
 
 
 def _rolling_summary(W):
@@ -683,6 +726,8 @@ def _plot_fit(tstart1_pass, tend1_pass, windowsize1_pass, options_pass, optionsR
     param_doubling = None
     seq_doublingtimes = None
     W = None
+    fit_params = []
+    any_skipped = False
     cc1 = 1
 
     for i in s.windows:  # rolling window analysis
@@ -695,6 +740,14 @@ def _plot_fit(tstart1_pass, tend1_pass, windowsize1_pass, options_pass, optionsR
             continue
         W = Wi
         W.i = i
+        fit_params.append(W.params)
+        if not W.eligible:
+            any_skipped = True
+            param_doubling, seq_doublingtimes = _write_withheld(s, W, optionsRt, False)
+            if with_rt:
+                param_R.append([W.timevect2[-1], np.nan, np.nan, np.nan, np.nan])
+            cc1 += 1
+            continue
         if verbose:
             print("File loaded successfully.")
 
@@ -750,7 +803,13 @@ def _plot_fit(tstart1_pass, tend1_pass, windowsize1_pass, options_pass, optionsR
             "options and window arguments." % (s.tstart1, s.tend1)
         )
 
-    summary = _rolling_summary(W)
+    if any_skipped:
+        # The final window can itself be withheld. Use each window's own
+        # parameters, including missing rows, to avoid shifting the time axis.
+        keys = ("param_rs", "param_ps", "param_as", "param_Ks")
+        summary = dict(zip(keys, map(np.vstack, zip(*fit_params))))
+    else:
+        summary = _rolling_summary(W)
 
     # <==================================================================================================>
     # <====================== Plot temporal variation of parameters from rolling window analysis =======>
@@ -768,7 +827,7 @@ def _plot_fit(tstart1_pass, tend1_pass, windowsize1_pass, options_pass, optionsR
     # <============================== Save the CSV files of the rolling window analysis ====================>
     # <=====================================================================================================>
 
-    if not s.run_id and summary["param_rs"].shape[0] == len(s.windows):
+    if not s.run_id and not any_skipped and summary["param_rs"].shape[0] == len(s.windows):
         gpio.write_performance_calibration(s.names, s.tstart1, s.tend1, s.windowsize1, summary)
         gpio.write_rolling_tables(s.names, s.tstart1, s.tend1, opts.method1, summary)
 
@@ -874,6 +933,7 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
     W = None
     panel_axes = []
     fig400 = None
+    any_skipped = False
     cc1 = 1
 
     for i in s.windows:  # rolling window analysis
@@ -886,6 +946,31 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
 
         W = _load_window(s, i, required=True)
         W.i = i
+        if not W.eligible:
+            any_skipped = True
+            param_doubling, seq_doublingtimes = _write_withheld(s, W, optionsRt, True)
+            for key, param in zip(("param_rs", "param_ps", "param_as", "param_Ks"), W.params):
+                acc[key].append(param)
+            if with_rt:
+                param_R.append([W.timevect2[-1], np.nan, np.nan, np.nan, np.nan])
+            elif len(s.windows) > 1:
+                if fig400 is None:
+                    fig400 = plt.figure(num=400, figsize=_WINDOW_FIGSIZE, clear=True, facecolor="white")
+                ax = fig400.add_subplot(rows, cols, cc1)
+                panel_axes.append(ax)
+                # Retain the real observation dates and origin in the panel.
+                # Only data and the cutoff are drawn when a forecast is withheld.
+                t = W.timevect2
+                n_obs = min(len(t), len(W.data_all))
+                ax.plot(t[:n_obs], W.data_all[:n_obs], "bo", markerfacecolor="none", markeredgewidth=2)
+                if forecastingperiod > 0:
+                    ax.axvline(t[s.windowsize1 - 1], color="k", linestyle="--", linewidth=2)
+                ax.set_xlim(t[0], t[-1])
+                ax.text(0.5, 0.93, f"Window {i} skipped", ha="center", va="top", transform=ax.transAxes,
+                        fontsize=min(fs, 10), backgroundcolor="white")
+                _style(ax, min(16, fs))
+            cc1 += 1
+            continue
 
         # <======================================================================================>
         # <======================= Plot parameter distributions and model fit and forecast ======>
@@ -997,7 +1082,7 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
             s.data, s.tstart1, s.tend1,
             (("r", blocks["param_rs"]), ("a", blocks["param_as"]), ("p", blocks["param_ps"]),
              ("K", blocks["param_Ks"])),
-            smoothed=True,
+            smoothed=not any_skipped,
         )  # fmt: skip
 
     # <=====================================================================================================>
@@ -1005,7 +1090,7 @@ def _plot_forecast(tstart1_pass, tend1_pass, windowsize1_pass, forecastingperiod
     # <=====================================================================================================>
 
     # Runner summaries in a completed archive are immutable.
-    if not s.run_id:
+    if not s.run_id and not any_skipped:
         summary = _rolling_summary(W)
 
         if summary["param_rs"].shape[0] == len(s.windows):
@@ -1165,9 +1250,10 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     ax.set_xlabel("Time")
     if Rts[-1, 0] > tstart1:
         ax.set_xlim(tstart1, Rts[-1, 0])
-    lo, hi = np.nanmin(Rts[:, 2]) - 0.1, np.nanmax(Rts[:, 3]) + 0.1
-    if np.isfinite(lo) and np.isfinite(hi) and hi > lo:
-        ax.set_ylim(lo, hi)
+    if np.isfinite(Rts[:, 2:4]).all(axis=1).any():
+        lo, hi = np.nanmin(Rts[:, 2]) - 0.1, np.nanmax(Rts[:, 3]) + 0.1
+        if np.isfinite(lo) and np.isfinite(hi) and hi > lo:
+            ax.set_ylim(lo, hi)
     ax.set_ylabel(r"Reproduction number, $R_t$")
     _style(ax, fs)
     fig.tight_layout()
@@ -1200,6 +1286,10 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     xe = np.arange(tstart1 + windowsize1 - 1, tend1 + windowsize1)
 
     fig = plt.figure(num=603, figsize=_PERF_FIGSIZE, clear=True, facecolor="white")
+    def finite_mean(values):
+        valid = values[np.isfinite(values)]
+        return np.mean(valid) if valid.size else np.nan
+
     for k, (label, c) in enumerate((("MAE", 2), ("MSE", 3), ("Coverage 95% PI", 4), ("WIS", 5))):
         ax = fig.add_subplot(2, 2, k + 1)
         ax.plot(xe, performanceC[:, c], "r-")
@@ -1207,7 +1297,7 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
         ax.set_xlabel("Time")
         _style(ax, fs)
         if verbose:
-            print("mean %s=%s" % (label[0].lower() + label[1:] if label.startswith("Cov") else label, "%.5g" % np.mean(performanceC[:, c])))
+            print("mean %s=%s" % (label[0].lower() + label[1:] if label.startswith("Cov") else label, "%.5g" % finite_mean(performanceC[:, c])))
     fig.tight_layout()
 
     # plot AICc
@@ -1223,7 +1313,7 @@ def plotRt(tstart1_pass=None, tend1_pass=None, windowsize1_pass=None, options_pa
     _style(ax, fs)
     fig.tight_layout()
     if verbose:
-        print("mean AICc=%.5g" % np.mean(AICcs[:, 1]))
+        print("mean AICc=%.5g" % finite_mean(AICcs[:, 1]))
 
     return Rts, params, performanceC, AICcs
 

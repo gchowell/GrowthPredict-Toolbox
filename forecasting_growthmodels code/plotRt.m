@@ -219,7 +219,7 @@ getperformance=1;
 growthValidateWindows(data,tstart1,tend1,windowsize1,forecastingperiod,method1,fixI0,struct());
 gpSettings=growthRunSettings('fit',cadfilename1,caddisease,datatype,flag1,fixI0,method1,dist1, ...
     tstart1,tend1,windowsize1,forecastingperiod,M,numstartpoints,getperformance);
-[gpFolder,gpMirror]=growthSelectRun(runDirectory,data,gpSettings);
+[gpFolder,gpMirror,~,gpSkipped]=growthSelectRun(runDirectory,data,gpSettings);
 gpGI=growthRtFolder(gpFolder,type_GId1,mean_GI1,var_GI1,false);
 
 
@@ -238,6 +238,8 @@ for i=tstart1:1:tend1 %rolling window analysis
 
     Rt=csvread(strcat(gpGI,'Rt-flag1-',num2str(flag1),'-tstart-',num2str(i),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
 
+    % Preserve missing estimates even if a CSV reader converts blanks to 0.
+    if gpSkipped(cc1), Rt(end,2:5)=NaN; end
     Rts(cc1,:)=Rt(end,1:4);
     coverage(cc1)=Rt(end,5);
 
@@ -251,6 +253,21 @@ end
 %strcat(gpFolder,'parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv')
 
 params=csvread(strcat(gpFolder,'parameters-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+% An excluded bootstrap can leave a valid observed estimate and AICc.
+% Use the recorded masks even when csvread converts empty fields to zero.
+gpInvalidFit=gpSkipped;
+gpInvalidAICc=gpSkipped;
+gpManifest=fullfile(gpFolder,'run.mat');
+if isfile(gpManifest)
+    meta=load(gpManifest,'run');
+    if isfield(meta.run,'inferenceLog')
+        gpInvalidFit=~[meta.run.inferenceLog.fitEligible]';
+        gpInvalidAICc=~[meta.run.inferenceLog.aiccEligible]';
+    end
+end
+params(gpInvalidFit,2:end)=NaN;
+params(gpSkipped,3:3:end)=NaN;
+params(gpSkipped,4:3:end)=NaN;
 
 %%
 % Define a separator for clarity
@@ -440,6 +457,7 @@ xlabel('Time')
 %performance-calibration-flag1-1-fixI0-1-method-0-dist-0-tstart-1-tend-80-calibrationperiod-10-horizon-0-Cholera-cases.csv
 
 performanceC=csvread(strcat(gpFolder,'performance-calibration-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
+performanceC(gpSkipped,3:end)=NaN;
 
 figure
 
@@ -450,7 +468,7 @@ set(gca,'FontSize',GetAdjustedFontSize)
 set(gcf,'color','white')
 xlabel('Time')
 
-disp(['mean MAE=',num2str(mean(performanceC(:,3)))])
+disp(['mean MAE=',num2str(mean(performanceC(:,3),'omitnan'))])
 
 %axis([tstart1 Rts(end,1) 0 max(performanceC(:,3))])
 
@@ -463,7 +481,7 @@ set(gca,'FontSize',GetAdjustedFontSize)
 set(gcf,'color','white')
 xlabel('Time')
 
-disp(['mean MSE=',num2str(mean(performanceC(:,4)))])
+disp(['mean MSE=',num2str(mean(performanceC(:,4),'omitnan'))])
 
 %axis([tstart1 Rts(end,1) 0 max(performanceC(:,4))])
 
@@ -476,7 +494,7 @@ set(gca,'FontSize',GetAdjustedFontSize)
 set(gcf,'color','white')
 xlabel('Time')
 
-disp(['mean coverage 95% PI=',num2str(mean(performanceC(:,5)))])
+disp(['mean coverage 95% PI=',num2str(mean(performanceC(:,5),'omitnan'))])
 
 %axis([tstart1 Rts(end,1) 0 max(performanceC(:,5))])
 
@@ -489,7 +507,7 @@ set(gca,'FontSize',GetAdjustedFontSize)
 set(gcf,'color','white')
 xlabel('Time')
 
-disp(['mean WIS=',num2str(mean(performanceC(:,6)))])
+disp(['mean WIS=',num2str(mean(performanceC(:,6),'omitnan'))])
 
 %axis([tstart1 Rts(end,1) 0 max(performanceC(:,6))])
 
@@ -501,6 +519,8 @@ disp(['mean WIS=',num2str(mean(performanceC(:,6)))])
 
 AICcs=csvread(strcat(gpFolder,'AICcs-rollingwindow-flag1-',num2str(flag1),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'),1,0);
 AICcs=AICcs(:,1:5); % Original numeric return format.
+AICcs(gpInvalidFit,2:end)=NaN;
+AICcs(gpInvalidAICc,2:3)=NaN;
 
 figure
 
@@ -513,7 +533,7 @@ set(gca,'FontSize',GetAdjustedFontSize)
 set(gcf,'color','white')
 xlabel('Time')
 
-disp(['mean AICc=',num2str(mean(AICcs(:,2)))])
+disp(['mean AICc=',num2str(mean(AICcs(:,2),'omitnan'))])
 
 growthMirrorOutputs(gpGI,gpFolder,{'Rts-*.csv'});
 growthMirrorOutputs(gpGI,gpMirror,{'Rts-*.csv'});

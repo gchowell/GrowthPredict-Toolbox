@@ -74,6 +74,7 @@ from .options import (
     options_forecast_nb,
     options_forecast_pois,
 )
+from .inference import growthInferenceValidity
 from .plotting import (
     forecastPanelGrid,
     plot_growth_illustration,
@@ -104,6 +105,6 @@ from .utils import (
     smooth,
 )
 
-__version__ = "1.2.6"
+__version__ = "1.2.7"
 
 __all__ = [name for name in dir() if not name.startswith("_")]

@@ -218,7 +218,7 @@ getperformance=1;
 growthValidateWindows(data,tstart1,tend1,windowsize1,forecastingperiod,method1,fixI0,struct());
 gpSettings=growthRunSettings('fit',cadfilename1,caddisease,datatype,flag1,fixI0,method1,dist1, ...
     tstart1,tend1,windowsize1,forecastingperiod,M,numstartpoints,getperformance);
-[gpFolder,gpMirror,gpFields]=growthSelectRun(runDirectory,data,gpSettings);
+[gpFolder,gpMirror,gpFields,gpSkipped]=growthSelectRun(runDirectory,data,gpSettings);
 gpGI=growthRtFolder(gpFolder,type_GId1,mean_GI1,var_GI1,true);
 
 
@@ -252,6 +252,17 @@ for i=tstart1:1:tend1 %rolling window analysis
     end
 
     filename=strcat(gpFolder,'Forecast-growthModel-',cadfilename1,'-flag1-',num2str(flag1(1)),'-fixI0-',num2str(fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat');
+    if gpSkipped(cc1)
+        [param_doubling,seq_doublingtimes,~,gpRt]= ...
+            growthSkippedPlot(filename,gpFolder,gpSettings,i,gpGI);
+        param_R=[param_R;gpRt];
+        param_rs(cc1,1:3)=NaN;
+        param_as(cc1,1:3)=NaN;
+        param_ps(cc1,1:3)=NaN;
+        param_Ks(cc1,1:3)=NaN;
+        cc1=cc1+1;
+        continue
+    end
     load(filename,gpFields{:});
 
     % <======================================================================================>
@@ -398,6 +409,11 @@ for i=tstart1:1:tend1 %rolling window analysis
         for j=1:maxd
 
             index1=find(~isnan(doublingtimess(j,:)));
+            if isempty(index1)
+                % No trajectory reached this doubling. Its time is undefined.
+                seq_doublingtimes(end+1,1:5)=[j NaN NaN NaN 0];
+                continue
+            end
 
             seq_doublingtimes=[seq_doublingtimes;[j mean(doublingtimess(j,index1)) quantile(doublingtimess(j,index1),0.025) quantile(doublingtimess(j,index1),0.975) length(index1)./M]];
 
