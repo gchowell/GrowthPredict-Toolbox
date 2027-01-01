@@ -390,7 +390,9 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
         ``LB``, ``UB``    7-vectors that replace the bounds derived from
                           ``data1`` and make ``params0`` the seed as given. The
                           runners pass the bounds of the fit to the observed
-                          data to every bootstrap refit.
+                          data to every bootstrap refit. Unused coordinates
+                          require equal bounds for the selected model and
+                          likelihood. Custom bounds may still free I0.
         ``kBoundMode``    "latent" (default) enforces K > I0 for the logistic
                           and Richards families. "legacy" restores the 1.2.1
                           observed-total floor for reproducibility.
@@ -622,6 +624,26 @@ def fit_model(data1, params0, fixI0, numstartpoints, DT, flagX, forecastingperio
             "GrowthPredict:fit_model:Bounds",
             "The parameter bounds must be finite with LB <= UB (check the data and the initial guesses).",
         )
+
+    if boundsSupplied:
+        # Only parameters in the equation or likelihood may be optimized.
+        # I0 may be freed by custom bounds even when fixI0 is set.
+        active = {
+            "r": True,
+            "p": flag1 in (0, 1, 2),
+            "a": flag1 in (2, 4, 5),
+            "K": saturated,
+            "I0": True,
+            "alpha": method1 in (3, 4, 5),
+            "d": method1 == 5,
+        }
+        unused = [name for i, (name, used) in enumerate(active.items()) if not used and UB[i] > LB[i]]
+        if unused:
+            raise GrowthPredictError(
+                "GrowthPredict:fit_model:InactiveBounds",
+                f"Set LB = UB for unused parameters {', '.join(unused)} "
+                f"(flag1 = {flag1}, method1 = {method1}).",
+            )
 
     # LB/UB and exported estimates remain in physical units. The numerical
     # gap depends on the common I0 box, never on a bootstrap sample's total.

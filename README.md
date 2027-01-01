@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.5.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.6.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -138,6 +138,21 @@ The model evolves a cumulative state $C(t)$. The solver returns interval inciden
 Here $r$ sets the growth scale, $p$ is the growth exponent, $K$ is the saturation level in the logistic and Richards families, and $a$ controls shape or, for Gompertz, the decay of the growth rate. In the Gompertz model $t$ is the time since the first observation of the window, so $r$ is the growth rate at the start of the window; earlier versions used the time labels as they are, which made $r$ depend on where the window starts and limited the fit for later windows. Parameter exports use a common set of columns. Interpret only parameters estimated for the selected model and error distribution.
 
 ## Fitting and uncertainty
+
+### Custom parameter bounds
+
+Supply `LB` and `UB` in the order `[r p a K I0 alpha d]`. For any parameter that the model or likelihood does not use, set its lower and upper bounds equal. Starting with v1.2.6, a range on an unused parameter raises `GrowthPredict:fit_model:InactiveBounds` and identifies the affected entries.
+
+| Parameter | When a range is allowed |
+| --- | --- |
+| `r`, `I0` | All growth models. A custom range on `I0` estimates it even with `fixI0 = 1`. |
+| `p` | GGM, GLM, GRM |
+| `a` | GRM, Richards, Gompertz |
+| `K` | GLM, GRM, logistic, Richards |
+| `alpha` | Negative binomial likelihoods, methods 3, 4 and 5 |
+| `d` | Method 5 only |
+
+For example, the exponential model with Gaussian errors and an initial count fixed at 4 can use `LB = [0.001 1 1 0 4 0 0]` and `UB = [2 1 1 0 4 0 0]`. Only the rate varies. The Gaussian residual variance contributes one additional parameter to AICc. See the [validation example](docs/validation/v1.2.6.md).
 
 ### How the saturation level is bounded
 
@@ -355,10 +370,10 @@ Scripts from earlier analyses that the runners and tests do not use are in the c
 Run the full native validation in a fresh MATLAB session from the code folder. The public runners close figures. The integration check uses a temporary copy of the example data.
 
 ```matlab
-report = validateGrowthPredict125();
+report = validateGrowthPredict126();
 ```
 
-The command runs eleven function-based suites (73 tests), fourteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous command `validateGrowthPredict124()` forwards to the current validator. See the [v1.2.5 validation notes](docs/validation/v1.2.5.md), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
+The command runs eleven function-based suites (73 tests), fifteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous commands `validateGrowthPredict124()` and `validateGrowthPredict125()` forward to the current validator. See the [v1.2.6 validation notes](docs/validation/v1.2.6.md), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
 
 ## Citation and license
 

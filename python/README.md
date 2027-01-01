@@ -124,6 +124,8 @@ The scripts in `forecasting_growthmodels code/legacy` are not ported.
 
 ## Options
 
+When supplying `LB` and `UB`, use seven entries in the order `[r, p, a, K, I0, alpha, d]`. Set equal bounds on unused parameters. A range on any such parameter raises `GrowthPredict:fit_model:InactiveBounds` before optimization. For example, an exponential least-squares fit with a fixed first count of 4 can use `dict(LB=[0.001, 1, 1, 0, 4, 0, 0], UB=[2, 1, 1, 0, 4, 0, 0])`. See the [allowed parameters by model and method](../README.md#custom-parameter-bounds).
+
 For flags 1–4 the default `kBoundMode="latent"` keeps the asymptotic mean $K$ above the initial state $I_0$. Noisy totals may exceed $K$. The constraint applies to every candidate and refit. `fitDiagnostics.LB` and `UB` give the common box and `effectiveLB` reports the lower limit at the fitted initial state. See [how the saturation level is bounded](../README.md#how-the-saturation-level-is-bounded).
 
 For a convenient comparison with v1.2.1, choose distinct output roots. Each invocation also has its own archive.
@@ -215,7 +217,7 @@ A runner or plotting function called with a first window beyond the last possibl
 
 ## Tests and validation
 
-See [v1.2.5 validation](../docs/validation/v1.2.5.md) for the release checks and native MATLAB command.
+See [v1.2.6 validation](../docs/validation/v1.2.6.md) for the release checks and native MATLAB command.
 
 From the `python` folder:
 

@@ -22,6 +22,8 @@ function [P,residual,fitcurve,forecastcurve,timevect2,initialguess,fval,flagg,fi
 %                           struct('StepTolerance',1e-8).
 %     fitopts.LB, fitopts.UB  1-by-7 bounds that replace the bounds derived
 %                           from data1, and make params0 the seed as given.
+%                           Set equal bounds for unused model or error
+%                           parameters. Custom bounds may still free I0.
 %                           The runners pass the bounds of the fit to the
 %                           observed data to every bootstrap refit (see below).
 %     fitopts.kBoundMode   'latent' (default) keeps K above I0, allowing
@@ -383,6 +385,20 @@ end
 if any(LB>UB) || ~all(isfinite(LB)) || ~all(isfinite(UB))
     error('GrowthPredict:fit_model:Bounds', ...
         'The parameter bounds must be finite with LB <= UB (check the data and the initial guesses).');
+end
+
+if boundsSupplied
+    % Only parameters in the equation or likelihood may be optimized.
+    % I0 may be freed by custom bounds even when fixI0 is set.
+    names = {'r','p','a','K','I0','alpha','d'};
+    active = [true, ismember(flag1,[0 1 2]), ismember(flag1,[2 4 5]), ...
+              saturated, true, ismember(method1,[3 4 5]), method1==5];
+    unused = ~active & (UB > LB);
+    if any(unused)
+        error('GrowthPredict:fit_model:InactiveBounds', ...
+            'Set LB = UB for unused parameters %s (flag1 = %g, method1 = %g).', ...
+            strjoin(names(unused),', '),flag1,method1);
+    end
 end
 
 % All public bounds are physical. The small numerical separation uses

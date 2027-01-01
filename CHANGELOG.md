@@ -4,6 +4,14 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v1.2.6 (2026-12-31)
+
+MATLAB and Python now reject a custom range for any parameter unused by the selected growth model or fitting method. Both fitters raise `GrowthPredict:fit_model:InactiveBounds` before optimization and list the parameters that require equal lower and upper bounds. Defaults, valid custom bounds and the option to estimate the initial state are unchanged.
+
+**Rerun** any analysis that allowed an unused parameter to vary. Fix its bounds and regenerate the fit, bootstrap draws and forecasts. Earlier runs could overcount free parameters in AICc and inflate the residual scale used to generate Gaussian noise.
+
+[Validation and example](docs/validation/v1.2.6.md)
+
 ## v1.2.5 (2026-12-29)
 
 MATLAB and Python now check whether a successful optimizer run missed a better finite point. The growth equations, parameter bounds and default iteration budget are unchanged.
