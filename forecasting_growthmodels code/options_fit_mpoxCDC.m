@@ -85,7 +85,7 @@ fixI0 = 1;           % Boolean: Fix initial value to the first data point (true)
 % - tstart1: Time point where rolling window analysis starts.
 % - tend1: Time point where rolling window analysis ends.
 
-windowsize1 = 20; % Size of the rolling window (e.g., 20 days).
+windowsize1 = 20; % Size of the rolling window (e.g., 20 weeks).
 tstart1 = 13;     % Start time point for rolling window analysis (v1.2.1: row 13 starts the last 20 observations of this 32-row series; it was 37, beyond the series).
 tend1 = 13;       % End time point for rolling window analysis.
 

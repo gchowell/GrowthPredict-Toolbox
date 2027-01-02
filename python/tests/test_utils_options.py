@@ -60,7 +60,7 @@ def test_local_input_folder_and_cumulative_files(tmp_path):
 
 
 def test_every_options_function_names_an_existing_dataset():
-    assert len(FIT_OPTIONS) == 12 and len(FORECAST_OPTIONS) == 8
+    assert len(FIT_OPTIONS) == 12 and len(FORECAST_OPTIONS) == 9
     for name, function in {**FIT_OPTIONS, **FORECAST_OPTIONS}.items():
         opts = function()
         assert isinstance(opts, Options), name
@@ -78,15 +78,17 @@ def test_shipped_fit_windows_lie_inside_their_series():
     for name, function in FIT_OPTIONS.items():
         opts = function()
         nrows = load_timeseries(opts.cadfilename1)[0].shape[0]
-        assert 1 <= opts.tstart1 <= opts.tend1 and opts.tstart1 + opts.windowsize1 - 1 <= nrows, name
-    assert (gp.options_fit_mpox().tstart1, gp.options_fit_mpoxCDC().tstart1, gp.options_fit_fluAlaska().tstart1) == (13, 13, 31)
+        assert 1 <= opts.tstart1 <= opts.tend1 and opts.tend1 + opts.windowsize1 - 1 <= nrows, name
+    assert (gp.options_fit_mpox().tstart1, gp.options_fit_mpoxCDC().tstart1, gp.options_fit_fluAlaska().tstart1) == (1, 13, 31)
 
 
 def test_simulated_series_has_its_own_options_function():
     new, old = gp.options_fit_simulated(), gp.options_fit_cholera_malawi()
     assert (new.cadfilename1, new.caddisease) == ("simulated", "simulated")
     # the earlier name returns what it returned before v1.2.1
-    assert old == new.replace(caddisease="cholera-malawi")
+    assert old == Options(cadfilename1="simulated", caddisease="cholera-malawi", windowsize1=7,
+                          tstart1=1, tend1=80, B=200, numstartpoints=20)
+    assert (new.flag1, new.tstart1, new.tend1, new.windowsize1, new.B) == (gp.LM, 42, 44, 20, 100)
     assert (old.cadfilename1, old.windowsize1, old.tstart1, old.tend1, old.B, old.numstartpoints) == ("simulated", 7, 1, 80, 200, 20)
 
 
@@ -94,7 +96,7 @@ def test_defaults_of_the_readme_table():
     fit, forecast = gp.options_fit(), gp.options_forecast()
     assert (fit.flag1, fit.fixI0, fit.method1, fit.dist1, fit.numstartpoints) == (1, 1, 0, 0, 10)
     assert (fit.tstart1, fit.tend1, fit.windowsize1, fit.B) == (1, 1, 20, 300)
-    assert (forecast.tstart1, forecast.tend1, forecast.windowsize1, forecast.forecastingperiod, forecast.B) == (1, 1, 10, 4, 100)
+    assert (forecast.tstart1, forecast.tend1, forecast.windowsize1, forecast.forecastingperiod, forecast.B) == (1, 1, 20, 4, 100)
     assert forecast.getperformance == 1
     assert (gp.options_forecast_pois().method1, gp.options_forecast_pois().dist1) == (1, 1)
     assert (gp.options_forecast_nb().method1, gp.options_forecast_nb().dist1) == (3, 3)
@@ -114,3 +116,25 @@ def test_error_structure_follows_the_likelihood_and_replace():
         with pytest.raises(GrowthPredictError) as e:
             resolve_options(bad, gp.options_fit)
         assert e.value.identifier == "GrowthPredict:options"
+
+
+def test_example_windows_and_forecast_targets():
+    defaults = gp.options_forecast()
+    assert gp.options_forecast_mpoxCDC() == defaults.replace(tend1=6)
+    assert gp.options_forecast_pois() == defaults.replace(method1=1)
+    assert gp.options_forecast_nb() == defaults.replace(method1=3)
+    active = {**FIT_OPTIONS, **FORECAST_OPTIONS}
+    active.pop("options_fit_cholera_malawi")
+    assert {f().flag1 for f in active.values()} == set(range(-1, 6))
+    for name, function in active.items():
+        o = function()
+        y = gp.load_timeseries(o.cadfilename1)[0][:, 1]
+        assert o.tend1 + o.windowsize1 - 1 <= len(y), name
+        for start in range(o.tstart1 - 1, o.tend1):
+            end = start + o.windowsize1
+            assert np.any(y[start + o.fixI0:end] > 0), name
+            if name in FORECAST_OPTIONS:
+                assert o.getperformance == 1
+                assert o.baselineWindow == (7 if name == "options_forecast_NYC" else 1)
+                n = np.isfinite(y[end:end + o.forecastingperiod]).sum()
+                assert n == (4 if name == "options_forecast_HIV" else o.forecastingperiod), name

@@ -22,7 +22,7 @@ The editable install (`-e`) leaves the package in the repository, where it finds
 
 ## Quick start
 
-Use the first 20 weeks of the bundled U.S. mpox case series to forecast weekly case counts for the next four weeks.
+The default forecast uses the first 20 weeks of the bundled U.S. mpox series to predict the next four weeks. The [example guide](../docs/examples.md) lists all 20 active presets.
 
 ```python
 import growthpredict as gp
@@ -74,7 +74,20 @@ gp.plotForecast_GrowthModels(1, 6, 20, 4)
   <img src="docs/images/Rt.png" alt="Fitted incidence above the effective reproduction number with its 95% interval" width="60%">
 </p>
 
-`gp.make_readme_figures()` reruns these examples and writes the six figures to `python/docs/images` (about two minutes).
+![Lead-specific errors over six U.S. mpox origins](docs/images/leadScores.png)
+
+`gp.make_readme_figures()` reruns these examples and exports seven figures to `python/docs/images`. Use `gp.make_readme_figures(False)` to replay the latest complete matches with the same seed, input data, default optimizer settings and baseline. The exporter stops if any of those checks fail. Both panels above use the error at each individual lead across six overlapping origins.
+
+To run the daily NYC example, use the preset's windows, quadratic negative binomial likelihood and seven-observation baseline.
+
+```python
+gp.rng(1)
+opts = gp.options_forecast_NYC()
+_, _, scores, summary = gp.Run_Forecasting_GrowthModels(
+    options_pass=opts, return_scores=True, plot=False)
+gp.plotForecast_GrowthModels(options_pass=opts)
+print(summary[:, [0, 1, 2, 10, 13]])   # model, lead, windows, WIS, MAE
+```
 
 ### Your own data
 
@@ -113,7 +126,7 @@ Things that change with the language:
 | `metrics.py` | `computeQuantiles`, `computeWIS`, `computeforecastperformance`, `boundHitFractions` |
 | `rt.py` | `get_Rt`, `selectRtRows`, `options_Rt`, `options_Rt_mpox`, `options_Rt_cholera` |
 | `doubling.py` | `getDoublingTimeCurve` |
-| `options.py` | `options_fit*.m` (12) and `options_forecast*.m` (8) |
+| `options.py` | `options_fit*.m` (12) and `options_forecast*.m` (9) |
 | `runners.py` | `Run_Fit_GrowthModels`, `Run_Forecasting_GrowthModels` |
 | `plotting.py` | `plotFit_GrowthModels`, `plotForecast_GrowthModels`, `plotFit_ReproductionNumber`, `plotForecast_ReproductionNumber`, `plotRt`, `plotGrowthModel`, `plot_growth_illustration`, `forecastPanelGrid` |
 | `titles.py` | `parameterTitleText`, `setParameterTitle`, `fitParameterTitles`, `addEstimateLine`, `GetAdjustedFontSize` |
@@ -140,7 +153,7 @@ gp.Run_Forecasting_GrowthModels(1, 1, 20, 4, fitopts_pass={"kBoundMode": "legacy
                                 output_dir="out_legacy", plot=False)
 ```
 
-An options function takes no input and returns a `gp.Options` object with the settings of the MATLAB options file: `cadfilename1`, `caddisease`, `datatype`, `method1`, `dist1`, `numstartpoints`, `B`, `flag1`, `model_name1`, `fixI0`, `getperformance`, `forecastingperiod`, `windowsize1`, `tstart1`, `tend1` and, for forecasts, `baselineWindow`. For the likelihood methods (`method1` = 1, 3, 4 or 5) `dist1` is set to `method1` automatically, as in the MATLAB files. All 19 bundled options files are available under their MATLAB names.
+An options function takes no input and returns a `gp.Options` object with the settings of the MATLAB options file: `cadfilename1`, `caddisease`, `datatype`, `method1`, `dist1`, `numstartpoints`, `B`, `flag1`, `model_name1`, `fixI0`, `getperformance`, `forecastingperiod`, `windowsize1`, `tstart1`, `tend1` and, for forecasts, `baselineWindow`. For the likelihood methods (`method1` = 1, 3, 4 or 5) `dist1` is set to `method1` automatically, as in the MATLAB files. The 20 active presets and one historical compatibility function use the same names as in MATLAB.
 
 To keep a configuration of your own, write a function that returns a modified copy, and pass it to both the runner and the plotting function:
 

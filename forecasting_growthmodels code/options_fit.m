@@ -40,12 +40,12 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, m
 %   so a cumulative series without this prefix will be silently misread.
 %
 % Estimation & error models
-%   The global 'method1' selects the estimator; 'dist1' sets/weights the observation model.
+%   The global 'method1' selects the estimator; 'dist1' selects the bootstrap and predictive noise.
 %     method1 = 0  Nonlinear least squares (LSQ)
 %         choose dist1 ∈ {0,1,2}:
 %           0 = Normal (homoscedastic LSQ)
-%           1 = Poisson-like weighting (var ≈ mean; LSQ variant)
-%           2 = NegBin-like weighting with var = factor1·mean (factor1 estimated empirically)
+%           1 = Poisson draws (the least-squares objective is unchanged)
+%           2 = Negative-binomial draws with var = factor1·mean (factor1 estimated empirically)
 %     method1 = 1  MLE Poisson                          → dist1 := 1 (automatic)
 %     method1 = 3  MLE NegBin: var = mean + α·mean      → dist1 := 3 (automatic)
 %     method1 = 4  MLE NegBin: var = mean + α·mean^2    → dist1 := 4 (automatic)
@@ -155,7 +155,7 @@ fixI0 = 1;           % Boolean: Fix initial value to the first data point (true)
 % - tstart1: Time point where rolling window analysis starts.
 % - tend1: Time point where rolling window analysis ends.
 
-windowsize1 = 20; % Size of the rolling window (e.g., 20 days).
+windowsize1 = 20; % Size of the rolling window (e.g., 20 weeks).
 tstart1 = 1;     % Start time point for rolling window analysis.
 tend1 = 1;       % End time point for rolling window analysis.
 

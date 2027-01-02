@@ -2,9 +2,9 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.7.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.7 with unreleased example updates.** Changes by release are in the [changelog](CHANGELOG.md).
 
-[Quick start](#quick-start) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
+[Quick start](#quick-start) · [Example guide](docs/examples.md) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
 ## Installation
 
@@ -31,7 +31,7 @@ The multistart search calls `fmincon` once per starting point and no longer requ
 
 ## Quick start
 
-Use the first 20 weeks of the bundled U.S. mpox case series to forecast weekly case counts for the next four weeks. The forecast runner fits the model itself, so this example can be run immediately after installation.
+Use the first 20 weeks of the bundled U.S. mpox case series to forecast weekly case counts for the next four weeks. The forecast runner fits the model itself. These arguments match the new defaults, so you can also call both functions without arguments.
 
 ```matlab
 rng(1, 'twister');
@@ -76,14 +76,14 @@ plotFit_GrowthModels(1, 1, 20);
 
 ### Defaults and custom options
 
-The default fit and forecast options select the generalized logistic model (`flag1 = 1`), fix the initial state (`fixI0 = 1`), and use unweighted least squares with Gaussian noise (`method1 = 0`, `dist1 = 0`). Both set `numstartpoints = 10`. The window length and number of bootstrap datasets depend on the runner.
+The default fit and forecast options select the generalized logistic model (`flag1 = 1`), fix the initial state (`fixI0 = 1`), and use unweighted least squares with Gaussian noise (`method1 = 0`, `dist1 = 0`). Both set `numstartpoints = 10`. Both use rows 1–20. The fit uses 300 bootstrap datasets and the forecast uses 100 to keep the example short. Check the Monte Carlo error of the interval limits before deciding how many replicates to use for an analysis.
 
 | Calling the runner without arguments | Window-start rows | Calibration length | Forecast horizon | Bootstrap datasets per window (`B`) |
 | --- | --- | ---: | ---: | ---: |
 | `Run_Fit_GrowthModels()` with [`options_fit.m`](forecasting_growthmodels%20code/options_fit.m) | 1 to 1 | 20 | 0 | 300 |
-| `Run_Forecasting_GrowthModels()` with [`options_forecast.m`](forecasting_growthmodels%20code/options_forecast.m) | 1 to 1 | 10 | 4 | 100 |
+| `Run_Forecasting_GrowthModels()` with [`options_forecast.m`](forecasting_growthmodels%20code/options_forecast.m) | 1 to 1 | 20 | 4 | 100 |
 
-The quick start overrides the forecast calibration length to 20. To keep a separate configuration for each analysis, copy the appropriate options function, give the file and its function the same new name, and retain its output order and its `global method1` assignment. Pass the function handle as the last argument to both the runner and the plotter. An empty argument (`[]`) uses the corresponding value from the options function.
+To repeat the earlier 10-week forecast, pass `(1, 1, 10, 4)` to both functions. To keep a separate configuration for each analysis, copy the appropriate options function, give the file and its function the same new name, and retain its output order and its `global method1` assignment. Pass the options handle as argument 4 for a fit or 5 for a forecast. The next argument accepts optimizer settings in a runner or a saved directory in a plotter. An empty argument (`[]`) uses the corresponding value from the options function.
 
 The following example repeats the four-step forecast using Poisson maximum likelihood. The bundled negative-binomial configuration uses `@options_forecast_nb` in the same position. [Poisson options](forecasting_growthmodels%20code/options_forecast_pois.m) · [Negative-binomial options](forecasting_growthmodels%20code/options_forecast_nb.m)
 
@@ -96,17 +96,30 @@ plotForecast_GrowthModels(1, 1, 20, 4, opts);
 
 For a fit-only analysis, the options handle is the fourth argument to both functions. A bundled GLM example fits a simulated series with known growth parameters. Other configurations cover cholera and country-specific mpox series. Check the input filename and window settings when adapting an example. [Simulated GLM fit options](forecasting_growthmodels%20code/options_fit_GLM.m) · [Example datasets](forecasting_growthmodels%20code/input)
 
-For a fit of `w` observations in a file with `N` rows, the last possible window starts at row `N - w + 1`. The following examples each fit the last 20 observations of the indicated file. Use the same start row for both window arguments to fit one window. Since version 1.2.1 these three options files start at the row shown, so they also run without window arguments. Earlier versions kept a start of row 37, beyond the last possible window, and the runner returned with `incompatible tstart and tend values`.
+### Choose an example
 
-| Fit options | Input file | Rows in file | Calibration rows |
-| --- | --- | ---: | --- |
-| [`options_fit_mpox`](forecasting_growthmodels%20code/options_fit_mpox.m) or [`options_fit_mpoxCDC`](forecasting_growthmodels%20code/options_fit_mpoxCDC.m) | `Most_Recent_Timeseries_US-CDC.txt` | 32 | 13–32 |
-| [`options_fit_fluAlaska`](forecasting_growthmodels%20code/options_fit_fluAlaska.m) | `curve1.txt` | 50 | 31–50 |
+The [example guide](docs/examples.md) lists all 20 active presets, their datasets, windows, methods, and bootstrap counts. Both languages use the same settings. The 11 fits and 9 forecasts together exercise all seven growth models. The older Malawi name remains available for reproducing past analyses of the simulated series.
+
+| What to explore | Options function | What to check |
+| --- | --- | --- |
+| GLM versus Richards | `options_fit`, `options_fit_mpox` | Both use the first 20 U.S. mpox observations. Inspect the Richards shape and its interval. |
+| A later calibration window | `options_fit_mpoxCDC` | Fit rows 13–32 with the GLM. The last valid start for a width of `w` and `N` rows is `N - w + 1`. |
+| Count uncertainty after least squares | `options_forecast_cholera` | The fit uses rows 51–62. Inspect `poissonFallback` in the window archive. |
+| Forecast performance by lead | `options_forecast_mpoxCDC` | Compare six four-week forecasts with the last observed weekly count. |
+| A seven-observation baseline | `options_forecast_NYC` | Compare a logistic model with quadratic negative binomial variance against a trailing mean. |
+| Pending outcomes | `options_forecast_HIV` | The first four annual targets are observed. Seven more have predictions and target times but no scores. |
+
+Run one named forecast using the full defaults in its options file.
 
 ```matlab
-Run_Fit_GrowthModels(13, 13, 20, @options_fit_mpoxCDC);
-plotFit_GrowthModels(13, 13, 20, @options_fit_mpoxCDC);
+opts = @options_forecast_NYC;
+rng(1, 'twister');
+[~, ~, scores, summary] = Run_Forecasting_GrowthModels([], [], [], [], opts);
+plotForecast_GrowthModels([], [], [], [], opts);
+disp(summary(:, [1 2 3 11 14]))  % Model, lead, complete windows, WIS and MAE at that lead
 ```
+
+To check all datasets and window ranges without fitting, run `plan = run_growthpredict_examples('check');`. See [reproducibility and support](#reproducibility-and-support) to run the full set and regenerate the figures.
 
 ## Input data
 
@@ -194,12 +207,13 @@ The fitting objective, including bootstrap refits, omits the first observation w
 
 ## Rolling windows and forecast evaluation
 
-This example evaluates four-step forecasts from six successive starting rows.
+This example evaluates four-step forecasts from six successive starting rows. The named preset selects the same windows as `Run_Forecasting_GrowthModels(1, 6, 20, 4)`.
 
 ```matlab
 rng(1, 'twister');
-Run_Forecasting_GrowthModels(1, 6, 20, 4);
-plotForecast_GrowthModels(1, 6, 20, 4);
+opts = @options_forecast_mpoxCDC;
+[~, ~, scoresByHorizon, summaryByHorizon] = Run_Forecasting_GrowthModels([], [], [], [], opts);
+plotForecast_GrowthModels([], [], [], [], opts);
 ```
 
 The first window fits rows 1–20 and forecasts rows 21–24. The last fits rows 6–25 and forecasts rows 26–29. For `N` observations and horizon `h`, a fully scored run requires `tend1 + windowsize1 - 1 + h <= N`. With the default performance exports enabled, the runner issues all forecast leads and scores each observed outcome. Pending targets have missing scores. A running score through lead h becomes available when every outcome through h is known. An observed later lead can have an individual score while an earlier outcome is pending. The rolling summary's windows column counts complete prefixes. Set getperformance to 0 to suppress the forecast performance CSVs.
@@ -226,13 +240,18 @@ Forecast scores at horizon `h` summarize **all of the first `h` held-out observa
 
 ### Scores at each horizon and the baseline
 
+![Weighted interval score and mean absolute error by forecast lead for the generalized logistic model and the last-count baseline](docs/images/leadScores.png)
+
+*Each point averages one lead across the same six overlapping windows. Lower is better. In this example, repeating the last count gives a smaller one-week absolute error, while the GLM gives a lower one-week weighted interval score. The two scores assess different aspects of a forecast. The footer identifies the implementation used to generate the plot.*
+
 A score over the first `h` steps averages an error one step ahead with an error `h` steps ahead, and a score by itself does not say whether the model is worth using. The forecast runner therefore also writes two files that separate the steps and compare the model with a forecast that needs no model.
 
 The flat baseline repeats the last observation for weekly or annual targets, and the trailing seven-observation mean for daily counts. The bundled weekly mpox and cholera series use 1. Set `baselineWindow=7` in a copy of `options_forecast.m` for daily data. The by-horizon CSV records the effective `baseline_window`. Older unit-indexed options default to 1. Its interval at horizon `h` comes from the errors the same rule made `h` steps ahead earlier in the window, taken with both signs so that the median stays at the point forecast. It is scored with the same functions, on the same held-out observations. To override the options file for one run, pass `struct('baselineWindow', 7)` as the last argument of the runner. [Baseline](forecasting_growthmodels%20code/baselineForecast.m) · [Scores by horizon](forecasting_growthmodels%20code/forecastScoresByHorizon.m) · [Summary over windows](forecasting_growthmodels%20code/forecastSummaryByHorizon.m)
 
 ```matlab
-rng(1, 'twister');
-[~, ~, scoresByHorizon, summaryByHorizon] = Run_Forecasting_GrowthModels(1, 6, 20, 4);
+% Reuse the summary returned by the six-window run above.
+disp(array2table(summaryByHorizon(:, [1 2 3 11 14]), ...
+    'VariableNames', {'model','lead','windows','WIS_at_lead','MAE_at_lead'}))
 ```
 
 | File in `output/` | Rows | What to read |
@@ -371,13 +390,23 @@ Historical comparisons in this paragraph use the legacy saturation bound. The po
 
 ## Reproducibility and support
 
-To regenerate all six README figures from a fresh checkout, run the following command from the code folder. It resets the random seed to `rng(1, 'twister')` before each runner and writes the PNGs to `docs/images/`. The rolling-window parameter plot uses the Curve Fitting Toolbox. [Figure-generation script](forecasting_growthmodels%20code/make_readme_figures.m)
+From the MATLAB code folder, choose one of these workflows. Save open figures first because the public runners close them. Use a single MATLAB session per output folder.
+
+**Run all 20 examples and export the seven README figures without refitting.**
+
+```matlab
+plan = run_growthpredict_examples('check');
+results = run_growthpredict_examples('all');
+make_readme_figures(false);
+```
+
+**Regenerate only the README figures.** This runs three U.S. mpox examples with 1,000 total bootstrap refits.
 
 ```matlab
 make_readme_figures
 ```
 
-After the full run, `make_readme_figures(false)` redraws the figures from the saved MAT files. It needs the 20-observation fit starting at row 1, the single-window four-step forecast starting at row 1, and the six-window four-step forecast starting at rows 1–6. The repository ships without an `output/` folder, so run the full command once before using this option.
+The [batch runner](forecasting_growthmodels%20code/run_growthpredict_examples.m) resets the seed to 1 before each analysis. The [exporter](forecasting_growthmodels%20code/make_readme_figures.m) uses the exact three directories recorded in `output/readme_runs.mat` and checks the data and settings. It stages all seven PNGs before updating `docs/images/`. Keep the archive directories for future redraws. A quick workflow test with `run_growthpredict_examples('smoke')` uses four refits per window and leaves the figure index unchanged. Its intervals are unsuitable for inference.
 
 Record the repository revision (`git rev-parse HEAD`), MATLAB and toolbox versions (`ver`), input data, options functions, window arguments and random seed. Save the run directory and its settings alongside the exact input series. The runners create `output/` on first use. Results bundled with earlier versions were removed and remain in the Git history.
 

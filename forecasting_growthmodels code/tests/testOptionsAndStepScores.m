@@ -49,11 +49,11 @@ for k = 1:numel(names)
     end
     series = load(fullfile('input',file));
     assert(tstart>=1 && tstart<=tend, names{k});
-    assert(tstart+window-1 <= size(series,1), names{k});  % the first window lies inside the series
+    assert(tend+window-1 <= size(series,1), names{k});  % check the last window too
     starts(k) = tstart;
 end
 % Until v1.2.0 these three asked for row 37, beyond the last possible window.
-assert(isequal(starts([8 9 7]),[13 13 31]));
+assert(isequal(starts([8 9 7]),[1 13 31])); % Richards matches the quick-start rows
 
 % --- The simulated series has its own options file ------------------------------
 new = cell(1,12); old = cell(1,12);
@@ -61,11 +61,23 @@ new = cell(1,12); old = cell(1,12);
 [old{:}] = options_fit_cholera_malawi();
 assert(strcmp(new{1},'simulated') && strcmp(new{2},'simulated'));
 assert(strcmp(old{1},'simulated') && strcmp(old{2},'cholera-malawi'));   % as before v1.2.1
-assert(isequal(new([1 3:12]),old([1 3:12])));
+assert(isequal(cell2mat(new([4 5 6 7 10 11 12])),[0 20 100 3 20 42 44]) && new{9}==1);
+assert(strcmp(new{8},'LM') && strcmp(old{8},'GLM') && strcmp(old{3},'cases'));
 assert(isequal(cell2mat(old([4 5 6 7 10 11 12])),[0 20 200 1 7 1 80]) && isequal(double(old{9}),1));
 [old{:}] = options_fit_cholera_malawi('ignored','ignored');              % the former two inputs are ignored
 assert(strcmp(old{1},'simulated'));
 assert(nargout('options_fit_simulated')==12 && nargout('options_fit_cholera_malawi')==12);
+
+% The active example set excludes only the historical Malawi label.
+plan=run_growthpredict_examples('check');
+assert(numel(plan)==20 && isequal(unique([plan.flag]),-1:5));
+assert(isequal([plan(1:3).last],[1 1 6]) && all([plan(1:3).width]==20));
+assert(isequal([plan(1:3).B],[100 300 100]));
+for k=1:numel(plan)
+    p=plan(k);
+    assert(p.pending==7*strcmp(p.name,'options_forecast_HIV'));
+    assert(p.baseline==1+6*strcmp(p.name,'options_forecast_NYC'));
+end
 
 fprintf('Step scores, fit-window and options checks passed.\n');
 end

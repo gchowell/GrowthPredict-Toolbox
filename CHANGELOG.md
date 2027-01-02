@@ -4,6 +4,12 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## Unreleased example updates
+
+The MATLAB and Python presets now use 20 weeks for the default U.S. mpox forecast and its Poisson and negative binomial comparisons. The CDC forecast uses six origins. Named examples include a daily NYC baseline, an active cholera window, observed and pending annual targets, and all seven growth models. The simulated Malawi compatibility function retains its old settings. The growth equations, optimizer, bootstrap engine, scoring rules and version constants are unchanged.
+
+**Rerun** examples that use the revised options functions. See the [settings and migration guide](docs/examples.md) before comparing old results. The new MATLAB batch command records run directories for replay and the figure scripts include a seventh plot of errors by lead.
+
 ## v1.2.7 (2027-01-01)
 
 Both MATLAB and Python now check statistical eligibility separately from optimizer convergence. Each run writes `inference-status.csv` and keeps every original window index. If all observations used in the fit are zero, the runners skip that window before fitting. An exact zero shape in either Richards model also excludes the fit. Small nonzero shapes trigger a diagnostic warning.

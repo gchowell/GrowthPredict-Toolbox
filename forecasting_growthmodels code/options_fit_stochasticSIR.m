@@ -1,96 +1,26 @@
-% <============================================================================>
-% < Author: Gerardo Chowell  ==================================================>
-% <============================================================================>
-function [cadfilename1,caddisease,datatype, dist1, numstartpoints,B,flag1,model_name1,fixI0,windowsize1,tstart1,tend1]=options_fit_stochasticSIR
+% Author: Gerardo Chowell
+function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, ...
+    flag1, model_name1, fixI0, windowsize1, tstart1, tend1] = options_fit_stochasticSIR()
+% OPTIONS_FIT_STOCHASTICSIR  Fit the full simulated SIR wave, including the decline, with a logistic curve.
+% The simulation supplies observations, and the fit is phenomenological.
+% Copy this function to customize the example. See options_fit.m for method codes.
 
-% <============================================================================>
-% <=================== Declare global variables =======================================>
-% <============================================================================>
+global method1
+cadfilename1 = 'Stochastic SIR simulation results (n=2) Poisson R=10 TimeStep=0.1 Aggregated';
+caddisease = 'SIRsim';
+datatype = 'cases';
 
-global method1 % Parameter estimation method
+method1 = 1; % 0 for least squares, 1 for Poisson, 3 to 5 for negative binomial.
+dist1 = 1; % For least squares, choose 0 Gaussian, 1 Poisson or 2 dispersed counts.
+if method1 ~= 0, dist1 = method1; end
+numstartpoints = 10; % Box-wide starts for the observed data.
+B = 100; % Bootstrap refits per window.
 
-% <============================================================================>
-% <================================ Datasets properties =======================>
-% <============================================================================>
-% Located in the input folder, the time series data file is a text file with extension *.txt. 
-% The time series data file contains the incidence curve of the epidemic of interest. 
-% The first column corresponds to time index: 0,1,2, ... and the second
-% column corresponds to the temporal incidence data. If the time series file contains cumulative incidence count data, 
-% the name of the time series data file must start with "cumulative".
+flag1 = 3; % EXP -1, GGM 0, GLM 1, GRM 2, LM 3, RICH 4, GOM 5.
+model_name1 = 'LM';
+fixI0 = 1; % 1 conditions on the first value. 0 estimates the initial state.
 
-cadfilename1='Stochastic SIR simulation results (n=2) Poisson R=10 TimeStep=0.1 Aggregated'; % String variable indicating the name of the data file containing the time-series data.
-
-caddisease='SEIRsim'; % string variable indicating the name of the disease or subject related to the time series data
-
-datatype='cases'; % string variable indicating the nature of the data (cases, deaths, hospitalizations, etc)
-
-% <=============================================================================>
-% <=========================== Parameter estimation ============================>
-% <=============================================================================>
-
-method1=1; % This integer variable indicates the parameter estimation method employed to estimate the parameters from data. 
-% The following estimation methods are available:
-
-% Nonlinear least squares (LSQ)=0,
-% MLE Poisson=1,
-% MLE (Neg Binomial)=3, with VAR=mean+alpha*mean;
-% MLE (Neg Binomial)=4, with VAR=mean+alpha*mean^2;
-% MLE (Neg Binomial)=5, with VAR=mean+alpha*mean^d;
-
-dist1=1; % This integer variable indicates the error structure assumptions. The following error structure assumptions are available:
-
-%dist1=0; % Normal distribution to model error structure (method1=0)
-%dist1=1; % Poisson error structure (method1=0 OR method1=1)
-%dist1=2; % Neg. binomial error structure where var = factor1*mean where
-                  % factor1 is empirically estimated from the time series
-                  % data (method1=0)
-%dist1=3; % MLE (Neg Binomial) with VAR=mean+alpha*mean  (method1=3)
-%dist1=4; % MLE (Neg Binomial) with VAR=mean+alpha*mean^2 (method1=4)
-%dist1=5; % MLE (Neg Binomial)with VAR=mean+alpha*mean^d (method1=5)
-
-
-switch method1
-    case 1
-        dist1=1;
-    case 3
-        dist1=3;
-    case 4
-        dist1=4;
-    case 5
-        dist1=5;
+windowsize1 = 30;
+tstart1 = 1;
+tend1 = 1; % Last start row, inclusive.
 end
-
-numstartpoints=10; % This variable defines the number of different initial guesses for the optimization procedure using Multistart 
-% in its search for the globally optimal set of parameters.
-
-B=100; % Number of bootstrap realizations utilized to characterize parameter uncertainty.
-
-% <==============================================================================>
-% <============================== Growth model =====================================>
-% <==============================================================================>
-
-EXP=-1;  % -1 = EXP
-GGM=0;  % 0 = GGM
-GLM=1;  % 1 = GLM
-GRM=2;  % 2 = GRM
-LM=3;   % 3 = LM
-RICH=4; % 4 = Richards
-GOM=5; % 5 = Gompertz
-
-
-flag1=EXP; % Integer variable indicating the growth model that will be fit to the time-series data.
-
-model_name1='EXP';  % A string variable indicating the name of the model.
-
-fixI0=1; % Boolean variable indicating whether initial value in the time-series will be fixed according to the first data point in the 
-% time series otherwise it will be estimated along the other parameters
-
-% <==================================================================================>
-% <========================== Parameters of the rolling window analysis =========================>
-% <==================================================================================>
-
-windowsize1=30;  % Integer variable indicating the moving window size
-
-tstart1=1; % Integer variable indicating the time point for the start of rolling window analysis
-
-tend1=1;  %Integer variable indicating the time point for the end of the rolling window analysis

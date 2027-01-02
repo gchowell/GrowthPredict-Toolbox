@@ -49,7 +49,7 @@ import dataclasses
 from dataclasses import dataclass
 
 from .errors import GrowthPredictError
-from .models import EXP, GGM, GLM, GOM, GRM, MODEL_NAMES
+from .models import EXP, GGM, GLM, GOM, GRM, LM, RICH, MODEL_NAMES
 
 __all__ = [
     "Options",
@@ -68,6 +68,7 @@ __all__ = [
     "options_fit_stochasticSIR",
     "options_forecast",
     "options_forecast_HIV",
+    "options_forecast_NYC",
     "options_forecast_cholera",
     "options_forecast_mpox",
     "options_forecast_mpoxCDC",
@@ -195,11 +196,14 @@ def options_fit():
 
 
 def options_fit_EXP_cholera():
-    """Exponential growth fitted to the cholera epidemic (``options_fit_EXP_cholera.m``)."""
+    """Fit the rising part of the main cholera wave before the decline.
+    Use a Poisson likelihood on rows 51 to 58."""
     return Options(
-        cadfilename1="cholera-epidemic.txt", caddisease="Cholera", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=EXP, model_name1="EXP", fixI0=1, windowsize1=30, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='cholera-epidemic.txt',
+        caddisease='Cholera', datatype='cases', method1=1, dist1=1,
+        numstartpoints=10, B=300, flag1=EXP, fixI0=1,
+        windowsize1=8, tstart1=51, tend1=51,
+    )
 
 
 def options_fit_GLM():
@@ -213,65 +217,75 @@ def options_fit_GLM():
 
 
 def options_fit_GRM():
-    """Generalized Richards model fitted to NYC COVID-19 cases (``options_fit_GRM.m``)."""
+    """Fit a generalized Richards curve to NYC rows 10 to 59.
+    Check the shape estimate and its bound hits before interpreting the interval."""
     return Options(
-        cadfilename1="curve-covid-nyc-cases", caddisease="Covid", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=1000, flag1=GRM, model_name1="GRM", fixI0=1, windowsize1=100, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='curve-covid-nyc-cases',
+        caddisease='Covid', datatype='cases', method1=0, dist1=0,
+        numstartpoints=10, B=100, flag1=GRM, fixI0=1,
+        windowsize1=50, tstart1=10, tend1=10,
+    )
 
 
 def options_fit_cholera():
-    """Rolling GLM fits of 10 observations to the cholera epidemic (``options_fit_cholera.m``)."""
+    """Fit three overlapping windows around the main cholera wave.
+    Use unweighted least squares and Pearson dispersion for count draws.
+    Check poissonFallback in the window file."""
     return Options(
-        cadfilename1="cholera-epidemic", caddisease="Cholera", datatype="cases", method1=0, dist1=0,
-        numstartpoints=20, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=10, tstart1=1, tend1=80,
-    )  # fmt: skip
+        cadfilename1='cholera-epidemic',
+        caddisease='Cholera', datatype='cases', method1=0, dist1=2,
+        numstartpoints=20, B=100, flag1=GLM, fixI0=1,
+        windowsize1=12, tstart1=51, tend1=53,
+    )
 
 
 def options_fit_simulated():
-    """Rolling GLM fits of 7 observations to the bundled series ``simulated`` (``options_fit_simulated.m``)."""
+    """Fit the main simulated wave after the long stretch of zeros.
+    The legacy Malawi function retains its separate historical settings."""
     return Options(
-        cadfilename1="simulated", caddisease="simulated", datatype="cases", method1=0, dist1=0,
-        numstartpoints=20, B=200, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=7, tstart1=1, tend1=80,
-    )  # fmt: skip
+        cadfilename1='simulated',
+        caddisease='simulated', datatype='cases', method1=0, dist1=0,
+        numstartpoints=20, B=100, flag1=LM, fixI0=1,
+        windowsize1=20, tstart1=42, tend1=44,
+    )
 
 
 def options_fit_cholera_malawi():
-    """Earlier name of :func:`options_fit_simulated` (``options_fit_cholera_malawi.m``).
-
-    It fits the bundled series ``simulated``, not a cholera series, and keeps
-    the output label ``cholera-malawi`` of earlier versions so that file names
-    do not change.
-    """
-    return options_fit_simulated().replace(caddisease="cholera-malawi")
+    """Preserve the historical simulated example and output label.
+    This file contains no observations from Malawi. Use options_fit_simulated
+    for a shorter example. The MATLAB function ignores its two legacy inputs."""
+    return Options(
+        cadfilename1='simulated',
+        caddisease='cholera-malawi', datatype='cases', method1=0, dist1=0,
+        numstartpoints=20, B=200, flag1=GLM, fixI0=1,
+        windowsize1=7, tstart1=1, tend1=80,
+    )
 
 
 def options_fit_fluAlaska():
-    """Poisson MLE of the GGM on ``curve1`` (1918 influenza deaths) (``options_fit_fluAlaska.m``).
-
-    Fits the last 20 observations of this 50-row series (rows 31-50). Before
-    v1.2.1 the window start was row 37, beyond the last possible window.
-    """
+    """Fit a logistic curve to the final 20 influenza death counts.
+    The logistic model can represent declining incidence after the peak."""
     return Options(
-        cadfilename1="curve1", caddisease="flu-1918", datatype="deaths", method1=1, dist1=1,
-        numstartpoints=10, B=300, flag1=GGM, model_name1="GGM", fixI0=1, windowsize1=20, tstart1=31, tend1=31,
-    )  # fmt: skip
+        cadfilename1='curve1',
+        caddisease='flu-1918', datatype='deaths', method1=1, dist1=1,
+        numstartpoints=10, B=300, flag1=LM, fixI0=1,
+        windowsize1=20, tstart1=31, tend1=31,
+    )
 
 
 def options_fit_mpox():
-    """GLM, least squares, U.S. mpox cases (``options_fit_mpox.m``).
-
-    Fits the last 20 observations of this 32-row series (rows 13-32). Before
-    v1.2.1 the window start was row 37, beyond the last possible window.
-    """
+    """Fit a Richards curve to the first 20 weekly US observations.
+    Compare with the GLM in options_fit on the same rows."""
     return Options(
-        cadfilename1="Most_Recent_Timeseries_US-CDC", caddisease="Mpox", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=20, tstart1=13, tend1=13,
-    )  # fmt: skip
+        cadfilename1='Most_Recent_Timeseries_US-CDC',
+        caddisease='Mpox', datatype='cases', method1=0, dist1=0,
+        numstartpoints=10, B=300, flag1=RICH, fixI0=1,
+        windowsize1=20, tstart1=1, tend1=1,
+    )
 
 
 def options_fit_mpoxCDC():
-    """GLM, least squares, U.S. mpox cases (``options_fit_mpoxCDC.m``); see :func:`options_fit_mpox`."""
+    """Fit the GLM by least squares to U.S. mpox rows 13 to 32."""
     return Options(
         cadfilename1="Most_Recent_Timeseries_US-CDC", caddisease="Mpox", datatype="cases", method1=0, dist1=0,
         numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=20, tstart1=13, tend1=13,
@@ -279,20 +293,25 @@ def options_fit_mpoxCDC():
 
 
 def options_fit_mpoxChile():
-    """GLM, least squares, weekly mpox cases in Chile (``options_fit_mpoxChile.m``)."""
+    """Fit generalized growth to the first ten weeks in Chile.
+    The rising phase precedes the peak in row 13."""
     return Options(
-        cadfilename1="cases-weekly-mpox-Chile", caddisease="Mpox", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, windowsize1=10, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='cases-weekly-mpox-Chile',
+        caddisease='MpoxChile', datatype='cases', method1=1, dist1=1,
+        numstartpoints=10, B=300, flag1=GGM, fixI0=1,
+        windowsize1=10, tstart1=1, tend1=1,
+    )
 
 
 def options_fit_stochasticSIR():
-    """Poisson MLE of exponential growth on a stochastic SIR simulation (``options_fit_stochasticSIR.m``)."""
+    """Fit the full simulated SIR wave, including the decline, with a logistic curve.
+    The simulation supplies observations, and the fit is phenomenological."""
     return Options(
-        cadfilename1="Stochastic SIR simulation results (n=2) Poisson R=10 TimeStep=0.1 Aggregated",
-        caddisease="SEIRsim", datatype="cases", method1=1, dist1=1, numstartpoints=10, B=100, flag1=EXP,
-        model_name1="EXP", fixI0=1, windowsize1=30, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='Stochastic SIR simulation results (n=2) Poisson R=10 TimeStep=0.1 Aggregated',
+        caddisease='SIRsim', datatype='cases', method1=1, dist1=1,
+        numstartpoints=10, B=100, flag1=LM, fixI0=1,
+        windowsize1=30, tstart1=1, tend1=1,
+    )
 
 
 # <============================================================================>
@@ -303,7 +322,7 @@ def options_fit_stochasticSIR():
 def options_forecast():
     """Default forecast options (``options_forecast.m``): U.S. mpox cases, GLM,
     least squares with normal noise, 10 start points, 100 bootstrap
-    realizations, one window of 10 observations and a 4-step forecast with
+    realizations, one window of 20 observations and a 4-step forecast with
     performance metrics."""
     return Options(
         cadfilename1="Most_Recent_Timeseries_US-CDC",
@@ -318,55 +337,86 @@ def options_forecast():
         fixI0=1,
         getperformance=1,
         forecastingperiod=4,
-        windowsize1=10,
+        windowsize1=20,
         tstart1=1,
         tend1=1,
     )
 
 
 def options_forecast_HIV():
-    """Gompertz forecast of yearly HIV cases, initial value estimated (``options_forecast_HIV.m``)."""
+    """Estimate the initial state for a Gompertz forecast.
+    Four of eleven annual targets are present. The remaining seven retain
+    their times and predictions with missing observations and scores."""
     return Options(
-        cadfilename1="yearly-HIV-cases-national-National", caddisease="HIV", datatype="cases", method1=0,
-        dist1=0, numstartpoints=20, B=300, flag1=GOM, model_name1="GOM", fixI0=0, getperformance=0,
-        forecastingperiod=11, windowsize1=12, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='yearly-HIV-cases-national-National',
+        caddisease='HIV', datatype='cases', method1=0, dist1=0,
+        numstartpoints=20, B=100, flag1=GOM, fixI0=0,
+        windowsize1=12, tstart1=1, tend1=1,
+        getperformance=1, forecastingperiod=11, baselineWindow=1,
+    )
+
+
+def options_forecast_NYC():
+    """Use the NYC validation window with logistic growth and a negative
+    binomial variance of mean + alpha * mean^2. Compare against the trailing
+    seven observations. A baseline window of seven assumes daily counts."""
+    return Options(
+        cadfilename1='curve-covid-nyc-cases',
+        caddisease='CovidNYC', datatype='cases', method1=4, dist1=4,
+        numstartpoints=10, B=100, flag1=LM, fixI0=1,
+        windowsize1=20, tstart1=22, tend1=22,
+        getperformance=1, forecastingperiod=4, baselineWindow=7,
+    )
 
 
 def options_forecast_cholera():
-    """GLM forecast of the cholera epidemic (``options_forecast_cholera.m``)."""
+    """Forecast from rows 51 to 62 of the main weekly cholera wave.
+    The original first ten observations are all zero. Use the same count
+    noise as options_fit_cholera. The objective remains unweighted."""
     return Options(
-        cadfilename1="cholera-epidemic", caddisease="Cholera", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, getperformance=1,
-        forecastingperiod=4, windowsize1=10, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='cholera-epidemic',
+        caddisease='Cholera', datatype='cases', method1=0, dist1=2,
+        numstartpoints=10, B=100, flag1=GLM, fixI0=1,
+        windowsize1=12, tstart1=51, tend1=51,
+        getperformance=1, forecastingperiod=4, baselineWindow=1,
+    )
 
 
 def options_forecast_mpox():
-    """GLM forecast of U.S. mpox cases beyond the data, initial value estimated (``options_forecast_mpox.m``)."""
+    """Estimate the initial state by Poisson likelihood in two US windows.
+    All seven weekly targets are available at both origins."""
     return Options(
-        cadfilename1="Most_Recent_Timeseries_US-CDC", caddisease="monkeypox", datatype="cases", method1=0,
-        dist1=0, numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=0, getperformance=0,
-        forecastingperiod=7, windowsize1=20, tstart1=4, tend1=5,
-    )  # fmt: skip
+        cadfilename1='Most_Recent_Timeseries_US-CDC',
+        caddisease='MpoxUS', datatype='cases', method1=1, dist1=1,
+        numstartpoints=10, B=100, flag1=GLM, fixI0=0,
+        windowsize1=20, tstart1=4, tend1=5,
+        getperformance=1, forecastingperiod=7, baselineWindow=1,
+    )
 
 
 def options_forecast_mpoxCDC():
-    """GLM forecast of U.S. mpox cases (``options_forecast_mpoxCDC.m``)."""
+    """Evaluate the quick-start GLM at six weekly forecast origins.
+    The first origin matches options_forecast. Use this preset for the README panels."""
     return Options(
-        cadfilename1="Most_Recent_Timeseries_US-CDC", caddisease="Mpox", datatype="cases", method1=0, dist1=0,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=1, getperformance=1,
-        forecastingperiod=4, windowsize1=10, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='Most_Recent_Timeseries_US-CDC',
+        caddisease='Mpox', datatype='cases', method1=0, dist1=0,
+        numstartpoints=10, B=100, flag1=GLM, fixI0=1,
+        windowsize1=20, tstart1=1, tend1=6,
+        getperformance=1, forecastingperiod=4, baselineWindow=1,
+    )
 
 
 def options_forecast_mpoxChile():
-    """Negative binomial (VAR = mean + alpha*mean) GLM forecast of mpox in Chile (``options_forecast_mpoxChile.m``)."""
+    """Forecast ten weeks after observing twenty weeks in Chile.
+    Estimate the initial state and use a negative binomial likelihood
+    with variance equal to the mean plus alpha times the mean."""
     return Options(
-        cadfilename1="cases-weekly-mpox-Chile", caddisease="Mpox", datatype="cases", method1=3, dist1=3,
-        numstartpoints=10, B=300, flag1=GLM, model_name1="GLM", fixI0=0, getperformance=0,
-        forecastingperiod=10, windowsize1=10, tstart1=1, tend1=1,
-    )  # fmt: skip
+        cadfilename1='cases-weekly-mpox-Chile',
+        caddisease='MpoxChile', datatype='cases', method1=3, dist1=3,
+        numstartpoints=10, B=100, flag1=GLM, fixI0=0,
+        windowsize1=20, tstart1=1, tend1=1,
+        getperformance=1, forecastingperiod=10, baselineWindow=1,
+    )
 
 
 def options_forecast_nb():
@@ -391,7 +441,7 @@ FIT_OPTIONS = {
 FORECAST_OPTIONS = {
     f.__name__: f
     for f in (
-        options_forecast, options_forecast_HIV, options_forecast_cholera, options_forecast_mpox,
+        options_forecast, options_forecast_HIV, options_forecast_NYC, options_forecast_cholera, options_forecast_mpox,
         options_forecast_mpoxCDC, options_forecast_mpoxChile, options_forecast_nb, options_forecast_pois,
     )
 }  # fmt: skip

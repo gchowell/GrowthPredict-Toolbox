@@ -614,7 +614,7 @@ def test_parameter_recovery_on_the_simulated_series(tmp_path):
 def test_forecast_beyond_the_data(tmp_path):
     # options_forecast_HIV: Gompertz, 12 yearly observations, 11 steps ahead of a 16-row series (getperformance = 0)
     out = str(tmp_path)
-    opts = gp.options_forecast_HIV().replace(B=15)
+    opts = gp.options_forecast_HIV().replace(B=15, getperformance=0)
     AICcs, forecast_model1 = run_quiet(gp.Run_Forecasting_GrowthModels, None, None, None, None, opts, output_dir=out, plot=False)
     assert forecast_model1.shape == (23, 15)
     assert not any(f.startswith("performance-forecasting") for f in os.listdir(out))
@@ -626,6 +626,20 @@ def test_forecast_beyond_the_data(tmp_path):
     np.testing.assert_array_equal(traj[:, 0], np.arange(23))
     assert np.all(np.isfinite(traj[:16, 1])) and np.all(np.isnan(traj[16:, 1]))
     assert np.all(np.isfinite(traj[:, 2:]))
+
+
+def test_hiv_default_keeps_unobserved_leads_unscored(tmp_path):
+    opts = gp.options_forecast_HIV().replace(B=4)
+    _, forecast, scores, _ = run_quiet(
+        gp.Run_Forecasting_GrowthModels, options_pass=opts, output_dir=str(tmp_path),
+        plot=False, return_scores=True
+    )
+    assert np.isfinite(forecast).all() and forecast.shape == (23, 4)
+    for model in (0, 1):
+        rows = scores[scores[:, 1] == model]
+        np.testing.assert_array_equal(rows[:, 2], np.arange(1, 12))
+        assert np.isfinite(rows[:4, 9:12]).all()
+        assert np.isnan(rows[4:, 9:12]).all()
 
 
 def test_other_models_run_end_to_end(tmp_path):
@@ -773,11 +787,13 @@ def test_panel_of_forecasts_with_many_windows(tmp_path, nwin, grid, options, win
     assert [ax.get_xlabel() for ax in panels] == [""] * (nwin - grid[1]) + ["Time"] * grid[1]  # bottom row only
     assert panels[0].get_ylabel() == "%s %s" % (opts.caddisease, opts.datatype)
 
-    # one trajectory table per window
+    # The cholera preset uses dispersed count draws after least squares.
+    expected_dist = 2 if options is gp.options_forecast_cholera else 0
+    assert opts.dist1 == expected_dist
     for i in (1, nwin):
         assert os.path.isfile(os.path.join(
-            out, "Forecast-flag1-1-fixI0-1-method-0-dist-0-tstart-%d-calibrationperiod-%d-horizon-4-%s-%s.csv"
-            % (i, windowsize1, opts.caddisease, opts.datatype)))  # fmt: skip
+            out, "Forecast-flag1-1-fixI0-1-method-0-dist-%d-tstart-%d-calibrationperiod-%d-horizon-4-%s-%s.csv"
+            % (expected_dist, i, windowsize1, opts.caddisease, opts.datatype)))  # fmt: skip
 
 
 def test_rolling_parameter_figure_reads_one_set_of_arrays(rolling):

@@ -1,8 +1,8 @@
 
 % options_forecast.m — GrowthPredict
 % Put this file in your working directory (same level as ./input and ./output).
-% The GrowthPredict user function Run_Forecasting_GrowthModels.m reads these
-% variables from the workspace.
+% The GrowthPredict user function Run_Forecasting_GrowthModels.m calls this
+% function to read its defaults.
 
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -51,7 +51,7 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, m
 %   so a cumulative series without this prefix will be silently misread.
 %%
 % Estimation & error models
-%   The global 'method1' selects the estimator; 'dist1' sets/weights the observation model.
+%   The global 'method1' selects the estimator; 'dist1' selects the bootstrap and predictive noise.
 %     method1 = 0  Unweighted least squares for every dist1. dist1 ∈ {0,1,2} only selects the
 %                  noise of the bootstrap and of the predictions: 0 Normal, 1 Poisson,
 %                  2 negative binomial with var = factor1·mean
@@ -68,7 +68,7 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, flag1, m
 %
 % Notes
 %   • Choose forecastingperiod to match your application (e.g., 4 weeks if weekly data).
-%   • getperformance=1 writes forecast accuracy metrics to ./output (if implemented).
+%   • getperformance=1 writes forecast accuracy metrics to ./output.
 %   • Keep file/disease labels ASCII if you need cross-platform filename compatibility.
 
 
@@ -176,7 +176,7 @@ forecastingperiod = 4; % Forecast horizon: Number of time units ahead
 % - tstart1: Start time point for rolling window analysis
 % - tend1: End time point for rolling window analysis
 
-windowsize1 = 10; % Size of the rolling window (e.g., 10 time units)
+windowsize1 = 20; % Match the 20-week quick start.
 tstart1 = 1;      % Start time point for rolling window analysis
 tend1 = 1;        % End time point for rolling window analysis
 

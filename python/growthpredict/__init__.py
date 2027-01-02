@@ -68,6 +68,7 @@ from .options import (
     options_forecast,
     options_forecast_cholera,
     options_forecast_HIV,
+    options_forecast_NYC,
     options_forecast_mpox,
     options_forecast_mpoxCDC,
     options_forecast_mpoxChile,
