@@ -242,7 +242,7 @@ Forecast scores at horizon `h` summarize **all of the first `h` held-out observa
 
 ![Weighted interval score and mean absolute error by forecast lead for the generalized logistic model and the last-count baseline](docs/images/leadScores.png)
 
-*Each point averages one lead across the same six overlapping windows. Lower is better. In this example, repeating the last count gives a smaller one-week absolute error, while the GLM gives a lower one-week weighted interval score. The two scores assess different aspects of a forecast. The footer identifies the implementation used to generate the plot.*
+*Each point averages one lead across the same six overlapping windows. Lower is better. In the seed-1 Python run, repeating the last count gave a smaller one-week mean absolute error, while the GLM gave a lower one-week weighted interval score. The two scores assess different aspects of a forecast. The footer identifies the implementation used to generate the plot.*
 
 A score over the first `h` steps averages an error one step ahead with an error `h` steps ahead, and a score by itself does not say whether the model is worth using. The forecast runner therefore also writes two files that separate the steps and compare the model with a forecast that needs no model.
 
@@ -257,9 +257,11 @@ disp(array2table(summaryByHorizon(:, [1 2 3 11 14]), ...
 | File in `output/` | Rows | What to read |
 | --- | --- | --- |
 | `performance-forecasting-byHorizon-*.csv` | One per window, model and horizon. Model `0` is the baseline and `1` the growth model. | MAE, MSE, coverage and WIS over steps 1 to `h`, the WIS of the baseline over the same steps and their ratio, then the absolute error, coverage (0 or 100) and WIS **at step `h` alone**. |
-| `performance-forecasting-summary-*.csv` | One per model and horizon. | The means over the windows, the number of windows, and the comparison with the baseline: the ratio of mean WIS, the geometric mean of the per-window ratios, the share of windows in which the model has the lower WIS, and the same ratios for MAE. Each is given over steps 1 to `h` and at step `h` alone. |
+| `performance-forecasting-summary-*.csv` | One per model and horizon. | The window count includes only forecasts with a finite MAE through lead `h`. The file reports mean MAE, mean WIS, coverage and ratios of mean MAE and WIS to the baseline, both through lead `h` and at lead `h` alone. For WIS through lead `h` it also reports the geometric mean of positive model-to-baseline ratios and the share of windows in which the model wins, counting each tie as half a win. |
 
-A relative WIS below 1 means the model scored better than the baseline. The ratio of means weighs windows with large counts more, because the scores grow with the counts; the geometric mean and the share of windows weigh every window the same. Coverage at a single step is the share of windows whose interval held the observation, so it needs many windows to mean anything: with six windows it moves in steps of 17 points. Rolling windows overlap and their scores are not independent, so a difference seen on a handful of windows is weak evidence. With a short calibration window the baseline can have fewer than five past errors; it then has no interval, its WIS and coverage are `NaN`, and only MAE is compared.
+A relative WIS below 1 means the model scored better than the baseline. The ratio of means weighs windows with large counts more, because the scores grow with the counts; the geometric mean and the share of windows weigh every window the same. Coverage at a single step is the share of windows whose interval held the observation, so it needs many windows to mean anything: with six windows it moves in steps of 17 points. Rolling windows overlap and their scores are not independent, so a difference seen on a handful of windows is weak evidence.
+
+The baseline needs five historical errors to estimate an interval at a given lead. If fewer are available, it uses the errors from the longest shorter lead with at least five. If even lead one has fewer than five, the baseline still reports MAE and MSE for observed targets. WIS and interval coverage are then `NaN`.
 
 ## Outputs and diagnostics
 
