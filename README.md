@@ -242,7 +242,7 @@ Forecast scores at horizon `h` summarize **all of the first `h` held-out observa
 
 ![Weighted interval score and mean absolute error by forecast lead for the generalized logistic model and the last-count baseline](docs/images/leadScores.png)
 
-*Each point averages one lead across the same six overlapping windows. Lower is better. In the seed-1 Python run, repeating the last count gave a smaller one-week mean absolute error, while the GLM gave a lower one-week weighted interval score. The two scores assess different aspects of a forecast. The footer identifies the implementation used to generate the plot.*
+*Each point shows the mean at one forecast lead across six overlapping 20-week windows in MATLAB. At one week, repeating the last count gave a lower mean absolute error than the GLM (95.3 vs. 140.4 cases), while the GLM gave a lower weighted interval score (77.3 vs. 92.7). At two, three and four weeks, the GLM had lower scores on both measures. These comparisons describe the six windows shown.*
 
 A score over the first `h` steps averages an error one step ahead with an error `h` steps ahead, and a score by itself does not say whether the model is worth using. The forecast runner therefore also writes two files that separate the steps and compare the model with a forecast that needs no model.
 
