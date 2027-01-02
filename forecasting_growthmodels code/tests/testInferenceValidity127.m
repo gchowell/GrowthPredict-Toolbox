@@ -79,7 +79,7 @@ assert(isempty(w.f_model1_sims) && all(w.bootAttempts(:)==0) && isnan(w.exitflag
 assert(isequal(w.datac,tail) && isequal(w.timevect2(:),(35:50)'));
 assert(isfile(fullfile(w.runPrefix,'inference-status.csv')));
 manifest=load(fullfile(w.runPrefix,'run.mat'),'run');
-assert(strcmp(manifest.run.version,'1.2.7') && manifest.run.windowsWithoutInference==1);
+assert(strcmp(manifest.run.version,'1.2.8') && manifest.run.windowsWithoutInference==1);
 
 % All skipped, including an initial raw zero. First-point substitution must
 % neither create information nor alter the saved observations.
@@ -167,7 +167,7 @@ w=savedWindow(2,2,2,-1,0);
 assert(isequal(w.timevect2(:),(1:10)') && all(isnan(w.forecast_model12(:))));
 [~,~,replay]=plotForecast_GrowthModels(1,2,8,2,@forecastOptions,w.runPrefix);
 assert(isequaln(replay,fc));
-fprintf('PASS GrowthPredict v1.2.7 inference safeguards and rolling outputs.\n');
+fprintf('PASS GrowthPredict v1.2.8 inference safeguards and rolling outputs.\n');
 end
 
 function out=fixedBounds(z)

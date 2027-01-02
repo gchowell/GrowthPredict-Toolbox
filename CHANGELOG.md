@@ -2,13 +2,15 @@
 
 Versions follow the tags of this repository. Entries list what changed for a user of the toolbox; "Rerun" says which earlier results are affected.
 
-One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `growthpredict.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
+One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml`, `growthpredict.__version__` and the MATLAB run archive written by `growthBeginRun.m`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
-## Unreleased example updates
+## v1.2.8 (2027-01-01)
 
-The MATLAB and Python presets now use 20 weeks for the default U.S. mpox forecast and its Poisson and negative binomial comparisons. The CDC forecast uses six origins. Named examples include a daily NYC baseline, an active cholera window, observed and pending annual targets, and all seven growth models. The simulated Malawi compatibility function retains its old settings. The growth equations, optimizer, bootstrap engine, scoring rules and version constants are unchanged.
+The 20 MATLAB and Python examples cover all seven growth models. The default U.S. mpox forecast and its Poisson and negative binomial comparisons now use 20 weeks of observations. The rolling example evaluates four forecast leads across six overlapping windows. Other examples illustrate a seven-day baseline for NYC, an active cholera wave and annual HIV forecasts with pending outcomes.
 
-**Rerun** examples that use the revised options functions. See the [settings and migration guide](docs/examples.md) before comparing old results. The new MATLAB batch command records run directories for replay and the figure scripts include a seventh plot of errors by lead.
+In MATLAB, `run_growthpredict_examples` checks or runs the examples and records the locations of saved runs. The seven README figures include a comparison of the generalized logistic model and the last observed weekly count using weighted interval score and mean absolute error at each lead. See the [example guide](docs/examples.md) for the settings and instructions for regenerating the figures.
+
+**Rerun** examples that use revised presets before comparing results. To reproduce the previous default forecast, pass `(1, 1, 10, 4)` to both the forecast runner and the plotter. The model equations, optimizer, bootstrap method and scoring rules are unchanged. The historical Malawi preset still uses simulated data.
 
 ## v1.2.7 (2027-01-01)
 

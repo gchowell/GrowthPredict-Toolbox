@@ -2,7 +2,7 @@
 
 GrowthPredict is a MATLAB toolbox for fitting phenomenological growth models to incidence data and forecasting how many new events will occur in each of the next few observation intervals. Fit one of seven models to a single calibration window, or repeat the analysis across overlapping windows to evaluate forecasts against held-out observations. The toolbox uses a parametric bootstrap to quantify uncertainty in model parameters and predictions.
 
-**Version 1.2.7 with unreleased example updates.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 1.2.8.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Example guide](docs/examples.md) · [Models](#growth-models) · [Fitting and uncertainty](#fitting-and-uncertainty) · [Outputs and diagnostics](#outputs-and-diagnostics) · [Python version](#python-version) · [Tutorial paper](https://doi.org/10.1038/s41598-024-51852-8) · [Video tutorials](https://www.youtube.com/watch?v=op93_wUeXXA&list=PLiMOXVNNZfvYLdwNKrIdBmH5NTvGk6IG2)
 
@@ -419,10 +419,10 @@ Scripts from earlier analyses that the runners and tests do not use are in the c
 Run the full native validation in a fresh MATLAB session from the code folder. The public runners close figures. The integration check uses a temporary copy of the example data.
 
 ```matlab
-report = validateGrowthPredict127();
+report = validateGrowthPredict128();
 ```
 
-The command runs eleven function-based suites (73 tests), sixteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous commands `validateGrowthPredict124()`, `validateGrowthPredict125()` and `validateGrowthPredict126()` forward to the current validator. See the [statistical eligibility checks](#statistical-eligibility), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
+The command runs eleven function-based suites (73 tests), sixteen standalone checks and a public workflow covering fitting, forecasting, overlapping runs, plotting and generation-interval selection. It raises an error on failure. The previous commands `validateGrowthPredict124()`, `validateGrowthPredict125()`, `validateGrowthPredict126()` and `validateGrowthPredict127()` forward to the current validator. See the [statistical eligibility checks](#statistical-eligibility), [historical comparisons](docs/validation/README.md) and [changelog](CHANGELOG.md).
 
 ## Citation and license
 
